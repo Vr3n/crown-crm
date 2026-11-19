@@ -7,6 +7,23 @@ records how the two map onto each other.
 
 You should thoroughly plan everything.
 
+## Versioning
+
+**Never bump the version without asking the owner first. This is a hard rule.**
+
+- Never edit the version in `package.json`, `src-tauri/Cargo.toml`,
+  `src-tauri/tauri.conf.json`, `CHANGELOG.md`, or a release tag on your own.
+- Never add `feat!`, `BREAKING CHANGE`, or a release commit to steer
+  semantic-release to a version that has not been approved.
+- Never push a commit that would publish a new GitHub release until the owner
+  has approved that exact version and that release.
+- Propose the next version, say why, and wait for explicit approval before
+  committing or pushing anything that changes it.
+
+Publishing is the version bump. A push to `master` runs semantic-release, which
+bumps the version and publishes the release. The 1.0.0 and 1.0.1 releases were
+published without that approval and must not be repeated.
+
 1. For UI/UX related queries its always mandatory to use the skills `design-taste-frontend`, `high-end-visual-design`.
 2. Implementing the React code it is mandatory to use the `react-patterns` skill with the `tanstack` skills.
 3. Read `src-tauri/PORTING.md` before writing any Rust, and `docs/backend-implementation-guidelines.md` for the layering rules.
