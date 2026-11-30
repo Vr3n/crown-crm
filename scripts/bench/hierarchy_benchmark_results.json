@@ -1,0 +1,100 @@
+{
+  "generatedAt": "2026-11-30T13:11:37+0530",
+  "sqliteVersion": "3.50.4",
+  "pythonVersion": "3.14.4",
+  "datasets": [
+    {
+      "name": "Small",
+      "db": "scripts\\bench\\databases\\small.sqlite",
+      "groups": 40,
+      "accounts": 200,
+      "lines": 2000,
+      "leaves": 34,
+      "max_depth": 1,
+      "closureRows": 61,
+      "rootGroupId": 1,
+      "rootSubtree": 5,
+      "metricsMs": {
+        "directChildren": 0.011,
+        "subtreeCte": 0.011,
+        "subtreeClosure": 0.006,
+        "ancestorsCte": 0.012,
+        "breadcrumbClosure": 0.009,
+        "rollupCte": 0.377,
+        "rollupCteNaive": 0.083,
+        "rollupClosure": 0.059,
+        "cycleCheck": 0.011,
+        "reparentAdjacency": 0.019,
+        "reparentClosureRebuild": 0.193
+      }
+    },
+    {
+      "name": "Medium",
+      "db": "scripts\\bench\\databases\\medium.sqlite",
+      "groups": 600,
+      "accounts": 25000,
+      "lines": 250000,
+      "leaves": 454,
+      "max_depth": 3,
+      "closureRows": 1887,
+      "rootGroupId": 1,
+      "rootSubtree": 85,
+      "metricsMs": {
+        "directChildren": 0.013,
+        "subtreeCte": 0.074,
+        "subtreeClosure": 0.024,
+        "ancestorsCte": 0.018,
+        "breadcrumbClosure": 0.014,
+        "rollupCte": 13.453,
+        "rollupCteNaive": 76.522,
+        "rollupClosure": 14.241,
+        "cycleCheck": 0.071,
+        "reparentAdjacency": 0.028,
+        "reparentClosureRebuild": 6.936
+      }
+    },
+    {
+      "name": "Large",
+      "db": "scripts\\bench\\databases\\large.sqlite",
+      "groups": 4000,
+      "accounts": 150000,
+      "lines": 1200000,
+      "leaves": 3004,
+      "max_depth": 4,
+      "closureRows": 17872,
+      "rootGroupId": 1,
+      "rootSubtree": 341,
+      "metricsMs": {
+        "directChildren": 0.013,
+        "subtreeCte": 0.283,
+        "subtreeClosure": 0.081,
+        "ancestorsCte": 0.021,
+        "breadcrumbClosure": 0.016,
+        "rollupCte": 44.561,
+        "rollupCteNaive": 432.921,
+        "rollupClosure": 46.328,
+        "cycleCheck": 0.287,
+        "reparentAdjacency": 0.029,
+        "reparentClosureRebuild": 78.864
+      }
+    }
+  ],
+  "tallySample": {
+    "name": "Tally sample (public XML shape)",
+    "groups": 7,
+    "accounts": 5,
+    "path": [
+      {
+        "id": 1,
+        "name": "Sundry Debtors",
+        "depth": 1
+      },
+      {
+        "id": 2,
+        "name": "North Zone Debtors",
+        "depth": 0
+      }
+    ]
+  },
+  "elapsedSeconds": 20.92
+}
