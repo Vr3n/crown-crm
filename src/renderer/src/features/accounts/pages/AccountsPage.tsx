@@ -43,6 +43,8 @@ import type {
   AccountRow,
   CreateAccountInput
 } from '../../../../../shared/contracts/masters'
+import { GroupTree } from '../components/group-tree'
+import { GroupDialog } from '../components/group-dialog'
 
 const TH =
   'h-8 whitespace-nowrap border-b border-border bg-muted/60 px-3 text-left text-[0.6875rem] font-semibold uppercase tracking-[0.12em] text-muted-foreground'
@@ -186,6 +188,10 @@ export function AccountsPage(): React.JSX.Element {
   const [includeInactive, setIncludeInactive] = useState(false)
   const [open, setOpen] = useState(false)
   const [target, setTarget] = useState<AccountRow | null>(null)
+  const [selectedGroupId, setSelectedGroupId] = useState<number | null>(null)
+  const [groupDialogOpen, setGroupDialogOpen] = useState(false)
+  const [groupTarget, setGroupTarget] = useState<AccountGroupRow | null>(null)
+  const [groupDeleteTarget, setGroupDeleteTarget] = useState<AccountGroupRow | null>(null)
 
   const list = useQuery({
     queryKey: ['accounts', includeInactive],
@@ -230,6 +236,33 @@ export function AccountsPage(): React.JSX.Element {
     onError: (err) => toast.error(errorMessage(err, 'Could not deactivate the account'))
   })
 
+  const groupUsage = useQuery({
+    queryKey: ['accounts', 'groupUsage', groupDeleteTarget?.id ?? 0],
+    queryFn: () => window.api.accounts.groupUsage(groupDeleteTarget!.id),
+    enabled: groupDeleteTarget !== null
+  })
+
+  const deleteGroup = useMutation({
+    mutationFn: (id: number) => window.api.accounts.groupDelete(id),
+    onSuccess: () => {
+      toast.success('Group deleted')
+      void queryClient.invalidateQueries({ queryKey: ['accounts'] })
+      setGroupDeleteTarget(null)
+      setSelectedGroupId(null)
+      setGroup('ALL')
+    },
+    onError: (err) => toast.error(errorMessage(err, 'Could not delete the group'))
+  })
+
+  const selectGroup = (id: number | null): void => {
+    setSelectedGroupId(id)
+    const selected = id === null ? null : groups.data?.find((entry) => entry.id === id)
+    setGroup(selected?.name ?? 'ALL')
+  }
+
+  const groupUsageBlocked =
+    (groupUsage.data?.accounts ?? 0) > 0 || (groupUsage.data?.children ?? 0) > 0
+
   return (
     <div className="mx-auto flex w-full max-w-[1500px] flex-col gap-4 p-6">
       <PageHeader
@@ -237,15 +270,47 @@ export function AccountsPage(): React.JSX.Element {
         description={`${rows.length} accounts in ${groups.data?.length ?? 0} groups`}
         actions={
           mayManage ? (
-            <Button size="sm" onClick={() => setOpen(true)}>
-              <Plus className="size-3.5" strokeWidth={2} />
-              New account
-            </Button>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setGroupTarget(null)
+                  setGroupDialogOpen(true)
+                }}
+              >
+                <Plus className="size-3.5" strokeWidth={2} />
+                New group
+              </Button>
+              <Button size="sm" onClick={() => setOpen(true)}>
+                <Plus className="size-3.5" strokeWidth={2} />
+                New account
+              </Button>
+            </div>
           ) : undefined
         }
       />
 
-      <AccountOverview rows={rows} />
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[300px_minmax(0,1fr)]">
+        <GroupTree
+          groups={groups.data ?? []}
+          selectedId={selectedGroupId}
+          onSelect={selectGroup}
+          onNew={(parentId) => {
+            setSelectedGroupId(parentId)
+            setGroupTarget(null)
+            setGroupDialogOpen(true)
+          }}
+          onEdit={(entry) => {
+            setGroupTarget(entry)
+            setGroupDialogOpen(true)
+          }}
+          onDelete={(entry) => setGroupDeleteTarget(entry)}
+          mayManage={mayManage}
+        />
+
+        <div className="flex min-w-0 flex-col gap-4">
+          <AccountOverview rows={rows} />
 
       <div className="flex flex-wrap items-center gap-2 border border-border bg-card px-3 py-2">
         <div className="relative min-w-56 flex-1">
@@ -438,6 +503,60 @@ export function AccountsPage(): React.JSX.Element {
           </table>
         </div>
       )}
+        </div>
+      </div>
+
+      <GroupDialog
+        key={`${groupTarget?.id ?? 'new'}-${groupDialogOpen ? 'open' : 'closed'}-${selectedGroupId ?? 'root'}`}
+        open={groupDialogOpen}
+        onOpenChange={(next) => {
+          setGroupDialogOpen(next)
+          if (!next) setGroupTarget(null)
+        }}
+        groups={groups.data ?? []}
+        target={groupTarget}
+        defaultParentId={selectedGroupId}
+        onSaved={() => {
+          setGroupDialogOpen(false)
+          setGroupTarget(null)
+          setSelectedGroupId(null)
+          setGroup('ALL')
+        }}
+      />
+
+      <ConfirmDialog
+        open={groupDeleteTarget !== null}
+        onOpenChange={(next) => {
+          if (!next && !deleteGroup.isPending) setGroupDeleteTarget(null)
+        }}
+        title="Delete this group?"
+        description={
+          groupDeleteTarget ? (
+            <>
+              {groupDeleteTarget.name}
+              {groupUsage.data ? (
+                <>
+                  {' '}
+                  is used by {groupUsage.data.accounts} account(s) and{' '}
+                  {groupUsage.data.children} subgroup(s). A group with either cannot be deleted.
+                </>
+              ) : (
+                ' Checking its usage...'
+              )}
+            </>
+          ) : (
+            ''
+          )
+        }
+        confirmLabel={groupUsageBlocked ? 'Cannot delete' : 'Delete group'}
+        isPending={deleteGroup.isPending || groupUsage.isLoading || groupUsageBlocked}
+        destructive
+        onConfirm={() => {
+          if (groupDeleteTarget && !groupUsageBlocked) {
+            deleteGroup.mutate(groupDeleteTarget.id)
+          }
+        }}
+      />
 
       {open ? (
         <AccountDialog

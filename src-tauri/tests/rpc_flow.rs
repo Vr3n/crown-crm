@@ -990,6 +990,228 @@ fn supplier_bill_numbering_flow() {
 }
 
 #[test]
+fn account_group_hierarchy_behaves_as_a_tree() {
+    let mut app = Harness::new("hierarchy");
+
+    app.call(
+        "identity:setup",
+        json!({
+            "name": "Hierarchy Books",
+            "ownerFullName": "Owner",
+            "ownerEmail": "owner@hierarchy.test",
+            "ownerPassword": "correct-horse",
+            "stateCode": "27",
+            "gstin": "27AAPFU0939F1ZV",
+            "booksBeginDate": "2026-04-01"
+        }),
+    );
+
+    // Given two primary groups and a three-level custom tree.
+    let assets = app.call(
+        "accounts:groupCreate",
+        json!({ "name": "Test Assets", "nature": "ASSET" }),
+    );
+    let assets_id = assets["id"].as_i64().expect("assets id");
+
+    let debtors = app.call(
+        "accounts:groupCreate",
+        json!({ "name": "Test Debtors", "parentId": assets_id }),
+    );
+    let debtors_id = debtors["id"].as_i64().expect("debtors id");
+    assert_eq!(debtors["nature"], json!("ASSET"), "nature is inherited");
+
+    let north = app.call(
+        "accounts:groupCreate",
+        json!({ "name": "Test North", "parentId": debtors_id }),
+    );
+    let north_id = north["id"].as_i64().expect("north id");
+
+    app.call(
+        "accounts:create",
+        json!({
+            "name": "Test Customer",
+            "groupId": north_id,
+            "type": "ASSET",
+            "openingBalanceMinor": 0,
+            "openingBalanceSide": "DEBIT"
+        }),
+    );
+
+    // Then the tree read reflects depth, counts and stable parentage.
+    let groups = app.call("accounts:groups", Value::Null);
+    let find = |name: &str| {
+        groups
+            .as_array()
+            .expect("group list")
+            .iter()
+            .find(|group| group["name"] == json!(name))
+            .cloned()
+            .unwrap_or_else(|| panic!("missing group {name}"))
+    };
+
+    let assets_row = find("Test Assets");
+    let debtors_row = find("Test Debtors");
+    let north_row = find("Test North");
+    assert_eq!(assets_row["depth"], json!(0));
+    assert_eq!(debtors_row["depth"], json!(1));
+    assert_eq!(north_row["depth"], json!(2));
+    assert_eq!(assets_row["childCount"], json!(1));
+    assert_eq!(north_row["accountCount"], json!(1));
+
+    let usage = app.call("accounts:groupUsage", json!({ "id": north_id }));
+    assert_eq!(usage["accounts"], json!(1));
+    assert_eq!(usage["children"], json!(0));
+    assert_eq!(usage["subtreeAccounts"], json!(1));
+
+    // A rename is visible without changing identity.
+    app.call(
+        "accounts:groupUpdate",
+        json!({ "id": debtors_id, "name": "Test Debtors Renamed" }),
+    );
+    let groups = app.call("accounts:groups", Value::Null);
+    assert!(
+        groups
+            .as_array()
+            .expect("group list")
+            .iter()
+            .any(|group| group["id"] == json!(debtors_id) && group["name"] == json!("Test Debtors Renamed")),
+        "renamed group keeps its id"
+    );
+
+    // A group with accounts cannot move under a different nature.
+    let liabilities = app.call(
+        "accounts:groupCreate",
+        json!({ "name": "Test Liabilities", "nature": "LIABILITY" }),
+    );
+    let liabilities_id = liabilities["id"].as_i64().expect("liabilities id");
+    assert_eq!(
+        app.call_err(
+            "accounts:groupUpdate",
+            json!({ "id": debtors_id, "parentId": liabilities_id })
+        ),
+        "VALIDATION_ERROR"
+    );
+
+    // An empty group can move and inherits the new nature.
+    let empty = app.call(
+        "accounts:groupCreate",
+        json!({ "name": "Test Empty", "parentId": assets_id }),
+    );
+    let empty_id = empty["id"].as_i64().expect("empty id");
+    assert_eq!(empty["nature"], json!("ASSET"));
+    let moved = app.call(
+        "accounts:groupUpdate",
+        json!({ "id": empty_id, "parentId": liabilities_id }),
+    );
+    assert_eq!(moved["parentId"], json!(liabilities_id));
+    assert_eq!(moved["nature"], json!("LIABILITY"));
+
+    // A cycle is refused before the write.
+    assert_eq!(
+        app.call_err(
+            "accounts:groupUpdate",
+            json!({ "id": assets_id, "parentId": north_id })
+        ),
+        "VALIDATION_ERROR"
+    );
+
+    // A group with children cannot be deleted.
+    assert_eq!(
+        app.call_err("accounts:groupDelete", json!({ "id": assets_id })),
+        "VALIDATION_ERROR"
+    );
+
+    // A group can be deactivated without deleting it.
+    let inactive = app.call(
+        "accounts:groupUpdate",
+        json!({ "id": empty_id, "isActive": false }),
+    );
+    assert_eq!(inactive["isActive"], json!(false));
+
+    // An unused group can be deleted.
+    app.call("accounts:groupDelete", json!({ "id": empty_id }));
+    let groups = app.call("accounts:groups", Value::Null);
+    assert!(
+        groups
+            .as_array()
+            .expect("group list")
+            .iter()
+            .all(|group| group["id"] != json!(empty_id)),
+        "deleted group is gone"
+    );
+
+    // Depth is capped. assets(0) -> debtors(1) -> north(2) -> 3..6 allowed,
+    // the next child is rejected.
+    let mut parent_id = north_id;
+    for depth in 3..=6 {
+        let group = app.call(
+            "accounts:groupCreate",
+            json!({ "name": format!("Test Depth {depth}"), "parentId": parent_id }),
+        );
+        parent_id = group["id"].as_i64().expect("depth id");
+    }
+    assert_eq!(
+        app.call_err(
+            "accounts:groupCreate",
+            json!({ "name": "Test Depth 7", "parentId": parent_id })
+        ),
+        "VALIDATION_ERROR"
+    );
+
+    // Moving a deep subtree under another deep subtree is also capped.
+    let deep_root = app.call(
+        "accounts:groupCreate",
+        json!({ "name": "Test Deep Root", "nature": "ASSET" }),
+    );
+    let mut deep_parent = deep_root["id"].as_i64().expect("deep root id");
+    for depth in 1..=3 {
+        let group = app.call(
+            "accounts:groupCreate",
+            json!({ "name": format!("Test Deep {depth}"), "parentId": deep_parent }),
+        );
+        deep_parent = group["id"].as_i64().expect("deep id");
+    }
+    assert_eq!(
+        app.call_err(
+            "accounts:groupUpdate",
+            json!({ "id": north_id, "parentId": deep_parent })
+        ),
+        "VALIDATION_ERROR"
+    );
+
+    // A primary group is protected.
+    let groups = app.call("accounts:groups", Value::Null);
+    let primary = groups
+        .as_array()
+        .expect("group list")
+        .iter()
+        .find(|group| group["isSystem"] == json!(true))
+        .cloned()
+        .expect("a primary group");
+    let primary_id = primary["id"].as_i64().expect("primary id");
+    assert_eq!(
+        app.call_err("accounts:groupDelete", json!({ "id": primary_id })),
+        "VALIDATION_ERROR"
+    );
+    assert_eq!(
+        app.call_err(
+            "accounts:groupUpdate",
+            json!({ "id": primary_id, "name": "Renamed Primary" })
+        ),
+        "VALIDATION_ERROR"
+    );
+
+    // Duplicate names are refused.
+    assert_eq!(
+        app.call_err(
+            "accounts:groupCreate",
+            json!({ "name": "Test Assets", "nature": "ASSET" })
+        ),
+        "VALIDATION_ERROR"
+    );
+}
+
+#[test]
 fn persisted_login_is_restored_after_restart() {
     let root = std::env::temp_dir().join(format!("crown-books-it-remember-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);

@@ -102,6 +102,23 @@ DISCOUNT_GIVEN, DISCOUNT_RECEIVED
 
 An account with children cannot be posted to. This is checked before writing a ledger line.
 
+### Group hierarchy
+
+Account groups form a tree through `parent_id`. The tree is stored as an adjacency
+list and read with a recursive CTE; there is no stored path and no closure table.
+
+Rules:
+
+- A child inherits the parent's `nature`. A primary group chooses its nature.
+- The maximum depth is six. Create and move both enforce it.
+- A group cannot be moved inside itself or one of its descendants.
+- A group with accounts or child groups cannot be deleted; deactivate it instead.
+- A group with accounts cannot move under a parent of a different nature.
+- Primary groups (`is_system = 1`) cannot be renamed, reparented or deleted.
+- A move is one `parent_id` update and is recorded in `audit_events`.
+- Reports and the UI read one pre-ordered tree query; they never walk the tree
+  with N+1 queries.
+
 ## 5. Item
 
 An item is either goods or a service.

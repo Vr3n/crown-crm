@@ -28,7 +28,10 @@ import type {
   UpdateStaffInput
 } from '../../../shared/contracts/access'
 import type {
+  AccountGroupRow,
+  AccountGroupUsage,
   AccountRow,
+  CreateAccountGroupInput,
   CreateAccountInput,
   CreateItemInput,
   CreatePartyInput,
@@ -43,6 +46,7 @@ import type {
   TaxRateRow,
   UnitListInput,
   UnitRow,
+  UpdateAccountGroupInput,
   UpdateItemInput,
   UpdatePartyInput,
   UpdateUnitInput
@@ -106,7 +110,11 @@ declare global {
       }
       accounts: {
         list: (includeInactive?: boolean) => Promise<AccountRow[]>
-        groups: () => Promise<{ id: number; name: string; nature: string }[]>
+        groups: () => Promise<AccountGroupRow[]>
+        groupCreate: (input: CreateAccountGroupInput) => Promise<AccountGroupRow>
+        groupUpdate: (input: UpdateAccountGroupInput) => Promise<AccountGroupRow>
+        groupDelete: (id: number) => Promise<void>
+        groupUsage: (id: number) => Promise<AccountGroupUsage>
         create: (input: CreateAccountInput) => Promise<AccountRow>
         deactivate: (id: number) => Promise<void>
       }

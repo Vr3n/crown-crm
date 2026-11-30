@@ -118,10 +118,51 @@ export interface AccountRow {
   balanceMinor: number
 }
 
+export const accountGroupNatureSchema = z.enum([
+  'ASSET',
+  'LIABILITY',
+  'EQUITY',
+  'INCOME',
+  'EXPENSE'
+])
+export type AccountGroupNature = z.infer<typeof accountGroupNatureSchema>
+
 export interface AccountGroupRow {
   id: number
   name: string
-  nature: string
+  parentId: number | null
+  nature: AccountGroupNature
+  sortOrder: number
+  isSystem: boolean
+  isActive: boolean
+  depth: number
+  accountCount: number
+  childCount: number
+}
+
+export const createAccountGroupInputSchema = z.object({
+  name: z.string().trim().min(1, 'Account group name is required').max(160),
+  parentId: z.number().int().positive().nullable().optional(),
+  nature: accountGroupNatureSchema.optional(),
+  sortOrder: z.number().int().min(0).optional()
+})
+export type CreateAccountGroupInput = z.infer<typeof createAccountGroupInputSchema>
+
+export const updateAccountGroupInputSchema = z.object({
+  id: z.number().int().positive(),
+  name: z.string().trim().min(1).max(160).optional(),
+  parentId: z.number().int().positive().nullable().optional(),
+  sortOrder: z.number().int().min(0).optional(),
+  isActive: z.boolean().optional()
+})
+export type UpdateAccountGroupInput = z.infer<typeof updateAccountGroupInputSchema>
+
+export const accountGroupIdSchema = z.object({ id: z.number().int().positive() })
+
+export interface AccountGroupUsage {
+  accounts: number
+  children: number
+  subtreeAccounts: number
 }
 
 export const listAccountsInputSchema = z.object({

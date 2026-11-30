@@ -38,6 +38,10 @@ export const IPC_CHANNELS = {
 
   ACCOUNTS_LIST: 'accounts:list',
   ACCOUNTS_GROUPS: 'accounts:groups',
+  ACCOUNTS_GROUP_CREATE: 'accounts:groupCreate',
+  ACCOUNTS_GROUP_UPDATE: 'accounts:groupUpdate',
+  ACCOUNTS_GROUP_DELETE: 'accounts:groupDelete',
+  ACCOUNTS_GROUP_USAGE: 'accounts:groupUsage',
   ACCOUNTS_CREATE: 'accounts:create',
   ACCOUNTS_DEACTIVATE: 'accounts:deactivate',
   UNITS_LIST: 'units:list',

@@ -8,6 +8,7 @@ pub mod repo;
 
 use serde_json::{json, Value};
 
+use crate::audit;
 use crate::db::permissions::codes as perm;
 use crate::error::{AppError, AppResult};
 use crate::identity::app::is_gstin;
@@ -33,6 +34,10 @@ pub fn dispatch(ctx: &mut Ctx<'_>, channel: &str, args: &[Value]) -> Option<AppR
 
         "accounts:list" => Some(list_accounts(ctx, arg(args, 0))),
         "accounts:groups" => Some(list_account_groups(ctx)),
+        "accounts:groupCreate" => Some(create_account_group(ctx, arg(args, 0))),
+        "accounts:groupUpdate" => Some(update_account_group(ctx, arg(args, 0))),
+        "accounts:groupDelete" => Some(delete_account_group(ctx, arg(args, 0))),
+        "accounts:groupUsage" => Some(get_account_group_usage(ctx, arg(args, 0))),
         "accounts:create" => Some(create_account(ctx, arg(args, 0))),
         "accounts:deactivate" => Some(deactivate_account(ctx, arg(args, 0))),
 
@@ -509,6 +514,164 @@ fn list_account_groups(ctx: &mut Ctx<'_>) -> AppResult<Value> {
     let company_id = ctx.company_id()?;
     let groups = repo::list_account_groups(ctx.db(), company_id)?;
     Ok(json!(groups.iter().map(repo::AccountGroup::to_json).collect::<Vec<_>>()))
+}
+
+fn account_group_nature(input: &Value) -> AppResult<Option<String>> {
+    let nature = opt_trimmed(input, "nature");
+    if let Some(value) = &nature {
+        if !matches!(
+            value.as_str(),
+            "ASSET" | "LIABILITY" | "EQUITY" | "INCOME" | "EXPENSE"
+        ) {
+            return Err(AppError::validation(format!(
+                "nature: Invalid enum value. Expected 'ASSET' | 'LIABILITY' | 'EQUITY' | 'INCOME' | 'EXPENSE', received '{value}'"
+            )));
+        }
+    }
+    Ok(nature)
+}
+
+fn account_group_parent_patch(input: &Value) -> AppResult<Option<Option<i64>>> {
+    match input.get("parentId") {
+        None => Ok(None),
+        Some(Value::Null) => Ok(Some(None)),
+        Some(raw) => match raw.as_i64() {
+            Some(number) if number > 0 => Ok(Some(Some(number))),
+            Some(_) => Err(AppError::validation(
+                "parentId: Number must be greater than 0",
+            )),
+            None => Err(AppError::validation("parentId: Expected number or null")),
+        },
+    }
+}
+
+fn account_group_sort_order(input: &Value) -> AppResult<Option<i64>> {
+    match input.get("sortOrder") {
+        None | Some(Value::Null) => Ok(None),
+        Some(raw) => match raw.as_i64() {
+            Some(number) if number >= 0 => Ok(Some(number)),
+            Some(_) => Err(AppError::validation("sortOrder cannot be negative")),
+            None => Err(AppError::validation("sortOrder: Expected number")),
+        },
+    }
+}
+
+fn create_account_group(ctx: &mut Ctx<'_>, input: &Value) -> AppResult<Value> {
+    ctx.require_permission(perm::SETTINGS_MANAGE)?;
+    let company_id = ctx.company_id()?;
+    let user_id = ctx.user_id()?;
+
+    let name = required_text(input, "name", "Account group name", 160)?;
+    let parent_id = optional_positive_int(input, "parentId")?;
+    let nature = account_group_nature(input)?;
+    let sort_order = account_group_sort_order(input)?;
+
+    let group = ctx.with_tx(|ctx| {
+        let id = repo::insert_account_group(
+            ctx.db(),
+            company_id,
+            &name,
+            parent_id,
+            nature.as_deref(),
+            sort_order,
+        )?;
+        let after = repo::find_account_group(ctx.db(), company_id, id)?
+            .ok_or_else(|| AppError::internal("Account group could not be created"))?;
+        let after_json = after.to_json();
+        audit::record(
+            ctx.db(),
+            company_id,
+            "account_group",
+            id,
+            "CREATE",
+            None,
+            Some(&after_json),
+            Some(user_id),
+        )?;
+        Ok(after)
+    })?;
+
+    Ok(group.to_json())
+}
+
+fn update_account_group(ctx: &mut Ctx<'_>, input: &Value) -> AppResult<Value> {
+    ctx.require_permission(perm::SETTINGS_MANAGE)?;
+    let company_id = ctx.company_id()?;
+    let user_id = ctx.user_id()?;
+    let id = id_arg(input)?;
+
+    let name = match input.get("name") {
+        None => None,
+        Some(Value::Null) => {
+            return Err(AppError::validation("Account group name is required"));
+        }
+        Some(_) => Some(required_text(input, "name", "Account group name", 160)?),
+    };
+    let parent_id = account_group_parent_patch(input)?;
+    let sort_order = account_group_sort_order(input)?;
+    let is_active = optional_flag(input, "isActive")?;
+
+    let group = ctx.with_tx(|ctx| {
+        let before = repo::find_account_group(ctx.db(), company_id, id)?
+            .ok_or_else(|| AppError::not_found("Account group was not found"))?;
+        let before_json = before.to_json();
+        let patch = repo::AccountGroupPatch {
+            name,
+            parent_id,
+            sort_order,
+            is_active,
+        };
+        let after = repo::update_account_group(ctx.db(), company_id, id, &patch)?;
+        let after_json = after.to_json();
+        audit::record(
+            ctx.db(),
+            company_id,
+            "account_group",
+            id,
+            "UPDATE",
+            Some(&before_json),
+            Some(&after_json),
+            Some(user_id),
+        )?;
+        Ok(after)
+    })?;
+
+    Ok(group.to_json())
+}
+
+fn delete_account_group(ctx: &mut Ctx<'_>, input: &Value) -> AppResult<Value> {
+    ctx.require_permission(perm::SETTINGS_MANAGE)?;
+    let company_id = ctx.company_id()?;
+    let user_id = ctx.user_id()?;
+    let id = id_arg(input)?;
+
+    ctx.with_tx(|ctx| {
+        let before = repo::find_account_group(ctx.db(), company_id, id)?
+            .ok_or_else(|| AppError::not_found("Account group was not found"))?;
+        let before_json = before.to_json();
+        repo::delete_account_group(ctx.db(), company_id, id)?;
+        audit::record(
+            ctx.db(),
+            company_id,
+            "account_group",
+            id,
+            "DELETE",
+            Some(&before_json),
+            None,
+            Some(user_id),
+        )?;
+        Ok(())
+    })?;
+
+    Ok(json!(null))
+}
+
+fn get_account_group_usage(ctx: &mut Ctx<'_>, input: &Value) -> AppResult<Value> {
+    ctx.require_permission(perm::COMPANY_VIEW)?;
+    let company_id = ctx.company_id()?;
+    let id = id_arg(input)?;
+    let usage = repo::account_group_usage(ctx.db(), company_id, id)?;
+    Ok(usage.to_json())
 }
 
 fn create_account(ctx: &mut Ctx<'_>, input: &Value) -> AppResult<Value> {

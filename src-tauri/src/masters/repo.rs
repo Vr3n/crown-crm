@@ -748,17 +748,470 @@ impl Account {
     }
 }
 
+/// The deepest group a user may create or move into. Tally trees are shallow;
+/// a deeper tree is a data-quality problem, not a feature.
+pub const MAX_ACCOUNT_GROUP_DEPTH: i64 = 6;
+
+/// Read-side safety bound. Writes enforce MAX_ACCOUNT_GROUP_DEPTH; this only
+/// prevents a corrupt cycle from looping forever.
+const READ_DEPTH_GUARD: i64 = 64;
+
 #[derive(Debug, Clone)]
 pub struct AccountGroup {
     pub id: i64,
     pub name: String,
+    pub parent_id: Option<i64>,
     pub nature: String,
+    pub sort_order: i64,
+    pub is_system: bool,
+    pub is_active: bool,
+    pub depth: i64,
+    pub account_count: i64,
+    pub child_count: i64,
 }
 
 impl AccountGroup {
     pub fn to_json(&self) -> Value {
-        json!({ "id": self.id, "name": self.name, "nature": self.nature })
+        json!({
+            "id": self.id,
+            "name": self.name,
+            "parentId": self.parent_id,
+            "nature": self.nature,
+            "sortOrder": self.sort_order,
+            "isSystem": self.is_system,
+            "isActive": self.is_active,
+            "depth": self.depth,
+            "accountCount": self.account_count,
+            "childCount": self.child_count
+        })
     }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct AccountGroupPatch {
+    pub name: Option<String>,
+    /// `Some(None)` moves the group to the root.
+    pub parent_id: Option<Option<i64>>,
+    pub sort_order: Option<i64>,
+    pub is_active: Option<bool>,
+}
+
+#[derive(Debug, Clone)]
+pub struct AccountGroupUsage {
+    pub accounts: i64,
+    pub children: i64,
+    pub subtree_accounts: i64,
+}
+
+impl AccountGroupUsage {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "accounts": self.accounts,
+            "children": self.children,
+            "subtreeAccounts": self.subtree_accounts
+        })
+    }
+}
+
+const ACCOUNT_GROUP_TREE_SQL: &str = "
+WITH RECURSIVE tree(
+  id, name, parent_id, nature, sort_order, is_system, is_active, depth, sort_path
+) AS (
+  SELECT id, name, parent_id, nature, sort_order, is_system, is_active, 0,
+         printf('%08d.%08d', sort_order, id)
+  FROM account_groups
+  WHERE company_id = ?1 AND parent_id IS NULL
+
+  UNION ALL
+
+  SELECT g.id, g.name, g.parent_id, g.nature, g.sort_order, g.is_system,
+         g.is_active, t.depth + 1,
+         t.sort_path || '.' || printf('%08d.%08d', g.sort_order, g.id)
+  FROM account_groups g
+  JOIN tree t ON g.parent_id = t.id
+  WHERE g.company_id = ?1 AND t.depth < ?2
+)
+SELECT t.id, t.name, t.parent_id, t.nature, t.sort_order, t.is_system,
+       t.is_active, t.depth,
+       (SELECT COUNT(*) FROM accounts a
+         WHERE a.company_id = ?1 AND a.group_id = t.id) AS account_count,
+       (SELECT COUNT(*) FROM account_groups c
+         WHERE c.company_id = ?1 AND c.parent_id = t.id) AS child_count
+FROM tree t
+ORDER BY t.sort_path, t.name COLLATE NOCASE";
+
+const ACCOUNT_GROUP_ROW_SQL: &str = "
+SELECT id, name, parent_id, nature, sort_order, is_system, is_active, 0, 0, 0
+FROM account_groups
+WHERE company_id = ?1 AND id = ?2";
+
+fn map_account_group(row: &rusqlite::Row<'_>) -> rusqlite::Result<AccountGroup> {
+    Ok(AccountGroup {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        parent_id: row.get(2)?,
+        nature: row.get(3)?,
+        sort_order: row.get(4)?,
+        is_system: row.get::<_, i64>(5)? != 0,
+        is_active: row.get::<_, i64>(6)? != 0,
+        depth: row.get(7)?,
+        account_count: row.get(8)?,
+        child_count: row.get(9)?,
+    })
+}
+
+pub fn list_account_groups(conn: &Connection, company_id: i64) -> AppResult<Vec<AccountGroup>> {
+    let mut stmt = conn.prepare(ACCOUNT_GROUP_TREE_SQL)?;
+    let rows = stmt.query_map(params![company_id, READ_DEPTH_GUARD], map_account_group)?;
+    let mut groups = Vec::new();
+    for row in rows {
+        groups.push(row?);
+    }
+    Ok(groups)
+}
+
+pub fn find_account_group(
+    conn: &Connection,
+    company_id: i64,
+    id: i64,
+) -> AppResult<Option<AccountGroup>> {
+    let mut stmt = conn.prepare(ACCOUNT_GROUP_ROW_SQL)?;
+    let row = stmt
+        .query_row(params![company_id, id], map_account_group)
+        .optional()?;
+    Ok(row)
+}
+
+pub fn find_account_group_by_name(
+    conn: &Connection,
+    company_id: i64,
+    name: &str,
+    exclude_id: Option<i64>,
+) -> AppResult<Option<AccountGroup>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, name, parent_id, nature, sort_order, is_system, is_active, 0, 0, 0
+         FROM account_groups
+         WHERE company_id = ?1 AND name = ?2
+           AND (?3 IS NULL OR id <> ?3)
+         LIMIT 1",
+    )?;
+    let row = stmt
+        .query_row(params![company_id, name, exclude_id], map_account_group)
+        .optional()?;
+    Ok(row)
+}
+
+fn next_sort_order(
+    conn: &Connection,
+    company_id: i64,
+    parent_id: Option<i64>,
+) -> AppResult<i64> {
+    let next: i64 = conn.query_row(
+        "SELECT COALESCE(MAX(sort_order), 0) + 1
+         FROM account_groups
+         WHERE company_id = ?1
+           AND ((parent_id IS NULL AND ?2 IS NULL) OR parent_id = ?2)",
+        params![company_id, parent_id],
+        |row| row.get(0),
+    )?;
+    Ok(next)
+}
+
+pub fn account_group_depth(conn: &Connection, company_id: i64, id: i64) -> AppResult<i64> {
+    let depth: i64 = conn.query_row(
+        "WITH RECURSIVE ancestors(id, parent_id, depth) AS (
+           SELECT id, parent_id, 0
+           FROM account_groups
+           WHERE company_id = ?1 AND id = ?2
+           UNION ALL
+           SELECT g.id, g.parent_id, a.depth + 1
+           FROM account_groups g
+           JOIN ancestors a ON g.id = a.parent_id
+           WHERE g.company_id = ?1 AND a.depth < ?3
+         )
+         SELECT COALESCE(MAX(depth), 0) FROM ancestors",
+        params![company_id, id, READ_DEPTH_GUARD],
+        |row| row.get(0),
+    )?;
+    Ok(depth)
+}
+
+pub fn account_group_subtree_height(
+    conn: &Connection,
+    company_id: i64,
+    id: i64,
+) -> AppResult<i64> {
+    let height: i64 = conn.query_row(
+        "WITH RECURSIVE subtree(id, depth) AS (
+           SELECT id, 0
+           FROM account_groups
+           WHERE company_id = ?1 AND id = ?2
+           UNION ALL
+           SELECT g.id, s.depth + 1
+           FROM account_groups g
+           JOIN subtree s ON g.parent_id = s.id
+           WHERE g.company_id = ?1 AND s.depth < ?3
+         )
+         SELECT COALESCE(MAX(depth), 0) FROM subtree",
+        params![company_id, id, READ_DEPTH_GUARD],
+        |row| row.get(0),
+    )?;
+    Ok(height)
+}
+
+pub fn account_group_is_descendant(
+    conn: &Connection,
+    company_id: i64,
+    ancestor_id: i64,
+    candidate_id: i64,
+) -> AppResult<bool> {
+    let exists: i64 = conn.query_row(
+        "WITH RECURSIVE subtree(id, depth) AS (
+           SELECT id, 0
+           FROM account_groups
+           WHERE company_id = ?1 AND id = ?2
+           UNION ALL
+           SELECT g.id, s.depth + 1
+           FROM account_groups g
+           JOIN subtree s ON g.parent_id = s.id
+           WHERE g.company_id = ?1 AND s.depth < ?4
+         )
+         SELECT EXISTS(SELECT 1 FROM subtree WHERE id = ?3)",
+        params![company_id, ancestor_id, candidate_id, READ_DEPTH_GUARD],
+        |row| row.get(0),
+    )?;
+    Ok(exists != 0)
+}
+
+pub fn account_group_subtree_ids(
+    conn: &Connection,
+    company_id: i64,
+    id: i64,
+) -> AppResult<Vec<i64>> {
+    let mut stmt = conn.prepare(
+        "WITH RECURSIVE subtree(id, depth) AS (
+           SELECT id, 0
+           FROM account_groups
+           WHERE company_id = ?1 AND id = ?2
+           UNION ALL
+           SELECT g.id, s.depth + 1
+           FROM account_groups g
+           JOIN subtree s ON g.parent_id = s.id
+           WHERE g.company_id = ?1 AND s.depth < ?3
+         )
+         SELECT id FROM subtree ORDER BY depth, id",
+    )?;
+    let rows = stmt.query_map(params![company_id, id, READ_DEPTH_GUARD], |row| row.get(0))?;
+    let mut ids = Vec::new();
+    for row in rows {
+        ids.push(row?);
+    }
+    Ok(ids)
+}
+
+pub fn account_group_usage(
+    conn: &Connection,
+    company_id: i64,
+    id: i64,
+) -> AppResult<AccountGroupUsage> {
+    let accounts: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM accounts WHERE company_id = ?1 AND group_id = ?2",
+        params![company_id, id],
+        |row| row.get(0),
+    )?;
+    let children: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM account_groups WHERE company_id = ?1 AND parent_id = ?2",
+        params![company_id, id],
+        |row| row.get(0),
+    )?;
+    let subtree_accounts: i64 = conn.query_row(
+        "WITH RECURSIVE subtree(id, depth) AS (
+           SELECT id, 0
+           FROM account_groups
+           WHERE company_id = ?1 AND id = ?2
+           UNION ALL
+           SELECT g.id, s.depth + 1
+           FROM account_groups g
+           JOIN subtree s ON g.parent_id = s.id
+           WHERE g.company_id = ?1 AND s.depth < ?3
+         )
+         SELECT COUNT(*)
+         FROM accounts a JOIN subtree s ON a.group_id = s.id
+         WHERE a.company_id = ?1",
+        params![company_id, id, READ_DEPTH_GUARD],
+        |row| row.get(0),
+    )?;
+    Ok(AccountGroupUsage { accounts, children, subtree_accounts })
+}
+
+pub fn insert_account_group(
+    conn: &Connection,
+    company_id: i64,
+    name: &str,
+    parent_id: Option<i64>,
+    nature: Option<&str>,
+    sort_order: Option<i64>,
+) -> AppResult<i64> {
+    if find_account_group_by_name(conn, company_id, name, None)?.is_some() {
+        return Err(AppError::validation(format!(
+            "\"{name}\" already exists in this company"
+        )));
+    }
+
+    let parent = match parent_id {
+        Some(id) => Some(
+            find_account_group(conn, company_id, id)?
+                .ok_or_else(|| AppError::validation("Parent group was not found"))?,
+        ),
+        None => None,
+    };
+
+    let inherited_nature = match &parent {
+        Some(parent) => parent.nature.clone(),
+        None => nature
+            .map(str::to_string)
+            .ok_or_else(|| AppError::validation("Choose a nature for a primary group"))?,
+    };
+
+    if let Some(parent) = &parent {
+        let depth = account_group_depth(conn, company_id, parent.id)? + 1;
+        if depth > MAX_ACCOUNT_GROUP_DEPTH {
+            return Err(AppError::validation(format!(
+                "Groups can be nested {MAX_ACCOUNT_GROUP_DEPTH} levels deep"
+            )));
+        }
+    }
+
+    let sort_order = sort_order.unwrap_or(next_sort_order(conn, company_id, parent_id)?);
+
+    conn.execute(
+        "INSERT INTO account_groups
+           (company_id, name, parent_id, nature, sort_order, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, datetime('now'))",
+        params![company_id, name, parent_id, inherited_nature, sort_order],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+pub fn update_account_group(
+    conn: &Connection,
+    company_id: i64,
+    id: i64,
+    patch: &AccountGroupPatch,
+) -> AppResult<AccountGroup> {
+    let current = find_account_group(conn, company_id, id)?
+        .ok_or_else(|| AppError::not_found("Account group was not found"))?;
+
+    if current.is_system {
+        return Err(AppError::validation("Primary groups cannot be changed"));
+    }
+
+    let next_name = patch.name.clone().unwrap_or_else(|| current.name.clone());
+    if next_name != current.name
+        && find_account_group_by_name(conn, company_id, &next_name, Some(id))?.is_some()
+    {
+        return Err(AppError::validation(format!(
+            "\"{next_name}\" already exists in this company"
+        )));
+    }
+
+    let next_parent = patch.parent_id.unwrap_or(current.parent_id);
+    let next_sort = patch.sort_order.unwrap_or(current.sort_order);
+    let next_active = patch.is_active.unwrap_or(current.is_active);
+
+    if next_parent == Some(id) {
+        return Err(AppError::validation("A group cannot be its own parent"));
+    }
+
+    let mut next_nature = current.nature.clone();
+    if let Some(parent_id) = next_parent {
+        let parent = find_account_group(conn, company_id, parent_id)?
+            .ok_or_else(|| AppError::validation("Parent group was not found"))?;
+
+        if account_group_is_descendant(conn, company_id, id, parent_id)? {
+            return Err(AppError::validation(
+                "A group cannot move inside itself or its descendants",
+            ));
+        }
+
+        let parent_depth = account_group_depth(conn, company_id, parent.id)?;
+        let height = account_group_subtree_height(conn, company_id, id)?;
+        if parent_depth + 1 + height > MAX_ACCOUNT_GROUP_DEPTH {
+            return Err(AppError::validation(format!(
+                "Groups can be nested {MAX_ACCOUNT_GROUP_DEPTH} levels deep"
+            )));
+        }
+
+        if parent.nature != current.nature {
+            let usage = account_group_usage(conn, company_id, id)?;
+            if usage.subtree_accounts > 0 {
+                return Err(AppError::validation(
+                    "A group with accounts cannot move under a different nature",
+                ));
+            }
+            next_nature = parent.nature;
+        }
+    } else {
+        let height = account_group_subtree_height(conn, company_id, id)?;
+        if height > MAX_ACCOUNT_GROUP_DEPTH {
+            return Err(AppError::validation(format!(
+                "Groups can be nested {MAX_ACCOUNT_GROUP_DEPTH} levels deep"
+            )));
+        }
+    }
+
+    if next_nature != current.nature {
+        for descendant_id in account_group_subtree_ids(conn, company_id, id)? {
+            conn.execute(
+                "UPDATE account_groups
+                 SET nature = ?1, updated_at = datetime('now')
+                 WHERE company_id = ?2 AND id = ?3",
+                params![next_nature, company_id, descendant_id],
+            )?;
+        }
+    }
+
+    conn.execute(
+        "UPDATE account_groups
+         SET name = ?1, parent_id = ?2, nature = ?3, sort_order = ?4,
+             is_active = ?5, updated_at = datetime('now')
+         WHERE company_id = ?6 AND id = ?7",
+        params![
+            next_name,
+            next_parent,
+            next_nature,
+            next_sort,
+            i64::from(next_active),
+            company_id,
+            id
+        ],
+    )?;
+
+    find_account_group(conn, company_id, id)?
+        .ok_or_else(|| AppError::internal("Updated group could not be read back"))
+}
+
+pub fn delete_account_group(conn: &Connection, company_id: i64, id: i64) -> AppResult<()> {
+    let current = find_account_group(conn, company_id, id)?
+        .ok_or_else(|| AppError::not_found("Account group was not found"))?;
+
+    if current.is_system {
+        return Err(AppError::validation("Primary groups cannot be deleted"));
+    }
+
+    let usage = account_group_usage(conn, company_id, id)?;
+    if usage.accounts > 0 || usage.children > 0 {
+        return Err(AppError::validation(format!(
+            "This group is used by {} account(s) and {} subgroup(s)",
+            usage.accounts, usage.children
+        )));
+    }
+
+    conn.execute(
+        "DELETE FROM account_groups WHERE company_id = ?1 AND id = ?2",
+        params![company_id, id],
+    )?;
+    Ok(())
 }
 
 const ACCOUNT_SELECT: &str = "SELECT a.id, a.name, g.name AS group_name, a.type, a.system_key,
@@ -801,20 +1254,6 @@ pub fn list_accounts(
         accounts.push(row?);
     }
     Ok(accounts)
-}
-
-pub fn list_account_groups(conn: &Connection, company_id: i64) -> AppResult<Vec<AccountGroup>> {
-    let mut stmt = conn.prepare(
-        "SELECT id, name, nature FROM account_groups WHERE company_id = ?1 ORDER BY sort_order",
-    )?;
-    let rows = stmt.query_map(params![company_id], |row| {
-        Ok(AccountGroup { id: row.get(0)?, name: row.get(1)?, nature: row.get(2)? })
-    })?;
-    let mut groups = Vec::new();
-    for row in rows {
-        groups.push(row?);
-    }
-    Ok(groups)
 }
 
 pub fn insert_account(

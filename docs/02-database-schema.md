@@ -75,8 +75,9 @@ Key value store for schema version, last backup time, first run flag.
 ```
 id, company_id, name, parent_id (nullable, self reference),
 nature            -- ASSET | LIABILITY | EQUITY | INCOME | EXPENSE
-sort_order, is_system
+sort_order, is_system, is_active, updated_at
 unique (company_id, name)
+index (company_id, parent_id)
 ```
 
 Seeded groups: Capital Account, Loans, Current Liabilities, Sundry Creditors, Current Assets, Cash in Hand, Bank Accounts, Sundry Debtors, Stock in Hand, Fixed Assets, Sales, Sales Returns, Purchases, Purchase Returns, Direct Expenses, Indirect Expenses, Direct Incomes, Indirect Incomes, Duties and Taxes.
@@ -146,6 +147,7 @@ Seeded: Nos, Pcs, Kg, Gm, Ltr, Ml, Mtr, Box, Pack, Set, Hr.
 
 ```
 id, company_id, name, parent_id, is_active
+index (company_id, parent_id)
 ```
 
 ### godowns

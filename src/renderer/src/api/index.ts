@@ -27,7 +27,10 @@ import type {
   UpdateStaffInput
 } from '../../../shared/contracts/access'
 import type {
+  AccountGroupRow,
+  AccountGroupUsage,
   AccountRow,
+  CreateAccountGroupInput,
   CreateAccountInput,
   CreateItemInput,
   CreatePartyInput,
@@ -42,6 +45,7 @@ import type {
   TaxRateRow,
   UnitListInput,
   UnitRow,
+  UpdateAccountGroupInput,
   UpdateItemInput,
   UpdatePartyInput,
   UpdateUnitInput
@@ -168,8 +172,15 @@ const api = {
   accounts: {
     list: (includeInactive = false): Promise<AccountRow[]> =>
       call(IPC_CHANNELS.ACCOUNTS_LIST, { includeInactive }),
-    groups: (): Promise<{ id: number; name: string; nature: string }[]> =>
-      call(IPC_CHANNELS.ACCOUNTS_GROUPS),
+    groups: (): Promise<AccountGroupRow[]> => call(IPC_CHANNELS.ACCOUNTS_GROUPS),
+    groupCreate: (input: CreateAccountGroupInput): Promise<AccountGroupRow> =>
+      call(IPC_CHANNELS.ACCOUNTS_GROUP_CREATE, input),
+    groupUpdate: (input: UpdateAccountGroupInput): Promise<AccountGroupRow> =>
+      call(IPC_CHANNELS.ACCOUNTS_GROUP_UPDATE, input),
+    groupDelete: (id: number): Promise<void> =>
+      call(IPC_CHANNELS.ACCOUNTS_GROUP_DELETE, { id }),
+    groupUsage: (id: number): Promise<AccountGroupUsage> =>
+      call(IPC_CHANNELS.ACCOUNTS_GROUP_USAGE, { id }),
     create: (input: CreateAccountInput): Promise<AccountRow> =>
       call(IPC_CHANNELS.ACCOUNTS_CREATE, input),
     deactivate: (id: number): Promise<void> => call(IPC_CHANNELS.ACCOUNTS_DEACTIVATE, { id })
