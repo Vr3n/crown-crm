@@ -112,11 +112,50 @@ Renderer behaviour tests in `tests/renderer/account-groups.test.tsx`:
 `tests/renderer/setup.ts` adds the jsdom pointer-capture shims Radix Select
 needs; the shims are test infrastructure, not production behaviour.
 
+## Follow-on work, shipped
+
+The branch left four follow-ups. All four are implemented on the same tree.
+
+- **Stock groups (#55).** `stockGroups:*` channels mirror the account channels
+  and the same write rules: parent in the same company, no cycles, depth cap
+  six, unique name, delete only when there are no items and no children.
+  `group-tree.tsx` is generic over a row type with render slots, so both trees
+  are one component rather than a copy. Items carry `stock_group_id`; the item
+  dialog assigns it, the list shows it, and item search matches the group name.
+- **Report roll-ups (#56).** `ACCOUNT_TREE_SQL` reads the chart of accounts with
+  the same recursive CTE, pairs each group with every descendant, and rolls each
+  ledger up exactly once, so a parent never includes a child's total twice. A
+  group row carries no account id and no account balance; its subtree total lives
+  in `rollupDebitMinor` and `rollupCreditMinor`. Trial balance, profit and loss
+  and the balance sheet render the tree with collapsible groups. Exports keep the
+  flat ledger list, because a spreadsheet is not a tree.
+- **Keyboard movement (#58).** The tree uses a roving `tabindex`, Up and Down
+  between visible rows, Right to expand then enter the first child, Left to
+  collapse then go to the parent, and Home and End. Focus follows a collapse that
+  would otherwise hide the focused row.
+- **Tally group import (#59).** The importer reads a group sheet, sorts it by
+  depth so a parent always precedes its child, reuses a group that already exists
+  by name, and turns a cycle, a missing parent or a depth overflow into an issue
+  row instead of failing the run.
+
 ## Known follow-ups
 
-- Stock group CRUD and item assignment.
-- Keyboard focus movement across tree rows (current support is Enter/Space,
-  arrow expand/collapse and tab focus).
-- Drag-and-drop reparenting is deliberately absent; parent selection is the
-  supported path.
-- Import should call the same create/update rules; it is not part of this branch.
+- **The importer cannot move a party ledger into its imported group.**
+  `insert_party` and `ensure_party_accounts` always place a party's ledger under
+  the seeded Sundry Debtors or Creditors group, and `CreatePartyInput` has no
+  group field. The import plans the group, shows it in review, resolves the id at
+  run time and logs it, but the database does not move the ledger. Fixing it means
+  the party model carries a group, which changes party creation for every caller.
+- **`stock_groups` has no `sort_order`.** Its siblings order by creation, not
+  alphabetically, unlike account groups.
+- **Drag-and-drop reparenting is deliberately absent (#57).** The parent picker in
+  `group-dialog.tsx` is the supported path. The reasons, recorded so this is not
+  reopened without new evidence:
+  - Every drop is a write with the same refusals as the dialog: no cycle, no
+    depth overflow, no nature change while the group holds accounts. A rejected
+    drop has to explain itself, and a toast after a gesture explains it badly.
+  - A tree that scrolls is hard to drop into. Auto-scroll during a drag is its
+    own behaviour with its own bugs.
+  - Keyboard users get nothing from it, so the picker stays regardless. That is
+    two paths to maintain for one operation.
+  Revisit when a customer asks for it, not before.
