@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { logger } from '../lib/logger'
+import { beginCall, endCall } from '../debug/hooks'
 import { IPC_CHANNELS } from '../../../shared/contracts/ipc.channels'
 import type {
   AuthStatus,
@@ -85,23 +86,34 @@ import type {
  */
 async function call<T>(channel: string, ...args: unknown[]): Promise<T> {
   const traceId = logger.trace('api', 'request', { channel })
+  // A no-op in release builds: `beginCall` returns null unless the debugger
+  // installed a sink, so nothing is copied, measured or serialised.
+  const span = beginCall(channel, args, traceId)
   const started = Date.now()
   let result: IpcResult<T>
   try {
-    result = (await invoke('rpc', { channel, args, traceId })) as IpcResult<T>
+    result = (await invoke('rpc', {
+      channel,
+      args,
+      traceId,
+      parentSpanId: span?.id ?? null
+    })) as IpcResult<T>
   } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    endCall(span, null, { message })
     logger.end(
       traceId,
       'error',
       'api',
       'transport.error',
       { channel, durationMs: Date.now() - started },
-      { message: error instanceof Error ? error.message : String(error) }
+      { message }
     )
     throw error
   }
 
   if (result.ok) {
+    endCall(span, result.data, null)
     logger.end(traceId, 'info', 'api', 'response', {
       channel,
       durationMs: Date.now() - started
@@ -111,6 +123,7 @@ async function call<T>(channel: string, ...args: unknown[]): Promise<T> {
 
   const error = new Error(result.error.message) as Error & { code?: string }
   error.code = result.error.code
+  endCall(span, null, { code: result.error.code, message: result.error.message })
   logger.end(
     traceId,
     'error',

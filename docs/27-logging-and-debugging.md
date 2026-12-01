@@ -191,3 +191,12 @@ rotation. This app needs three things the plugin does not give directly:
 The custom writer is about 200 lines and has no extra dependency. If the app
 later needs remote log shipping or size-based rotation, the plugin can replace
 the writer without changing the call sites.
+
+## 9. Traces with payloads
+
+This log answers "did it run, and how long did it take". It deliberately never
+records arguments or results. When the question is "what exactly came back, and
+what did the database return", use the data-flow debugger in
+`30-data-flow-debugger.md`: it captures spans with raw input and output at the
+RPC bridge, the Tauri command and every SQL statement, and exposes them in the
+app (`Ctrl+Shift+D`), over MCP, and from `npm run debug`.

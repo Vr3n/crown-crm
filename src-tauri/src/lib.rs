@@ -10,6 +10,7 @@ pub mod auth;
 pub mod backup;
 pub mod dashboard;
 pub mod db;
+pub mod debug;
 pub mod error;
 pub mod export;
 pub mod identity;
@@ -40,9 +41,19 @@ fn rpc(
     channel: String,
     args: Vec<Value>,
     trace_id: Option<String>,
+    parent_span_id: Option<String>,
 ) -> Value {
     let trace_id = trace_id.unwrap_or_else(logging::new_trace_id);
     let started = std::time::Instant::now();
+    // One span per command. Its input is the raw argument list, which is what
+    // the debugger shows; the SQL each handler runs nests underneath it.
+    let span = debug::begin_with_parent(
+        &trace_id,
+        parent_span_id.as_deref(),
+        "rpc",
+        &channel,
+        || json!({ "args": args }),
+    );
     logging::info(
         "rpc",
         "rpc.start",
@@ -85,6 +96,7 @@ fn rpc(
     }
 
     let duration_ms = started.elapsed().as_millis() as u64;
+    debug::finish(span, &result);
     match result {
         Ok(data) => {
             logging::info(
@@ -116,6 +128,100 @@ fn log_event(records: Vec<Value>) {
     for record in records {
         logging::write_renderer(record);
     }
+}
+
+/// Renderer spans for the dev-only data-flow debugger.
+///
+/// Registered only in debug builds, and a no-op there until `debug::init` has
+/// run, so a stray call from a stale webview cannot create a file.
+#[cfg(debug_assertions)]
+#[tauri::command]
+fn debug_record(records: Vec<Value>) {
+    debug::record_renderer(records);
+}
+
+/// Renderer data-layer events for the debugger window.
+#[cfg(debug_assertions)]
+#[tauri::command]
+fn debug_cache(records: Vec<Value>) {
+    debug::record_cache(records);
+}
+
+/// What the debugger window shows when it opens, so it is not blank until the
+/// next call.
+#[cfg(debug_assertions)]
+#[tauri::command]
+fn debug_recent() -> Value {
+    debug::recent()
+}
+
+/// Opens the debugger window, or focuses the one created at startup.
+///
+/// The window itself is built in `create_debug_window` during setup rather than
+/// here: a webview created before the event loop starts is the documented path,
+/// and a window created later does not navigate. Closing it hides it instead of
+/// destroying it, so it can be reopened for the life of the process.
+#[cfg(debug_assertions)]
+#[tauri::command]
+fn open_debug_window(app: tauri::AppHandle) -> Result<(), String> {
+    use tauri::Manager;
+
+    let Some(window) = app.get_webview_window("debug") else {
+        return Err("The debugger window was not created at startup".to_string());
+    };
+    let _ = window.unminimize();
+    let _ = window.show();
+    let _ = window.set_focus();
+    Ok(())
+}
+
+/// Builds the debugger window hidden, at startup, so opening it is instant and
+/// uses the same window path as the app.
+#[cfg(debug_assertions)]
+fn create_debug_window(app: &tauri::AppHandle) -> tauri::Result<()> {
+    use tauri::Manager;
+
+    if app.get_webview_window("debug").is_some() {
+        return Ok(());
+    }
+
+    // In development the page lives on the Vite server. In a packaged debug
+    // build it is the bundled `debug.html`.
+    let url = match app.config().build.dev_url.clone() {
+        Some(base) => tauri::WebviewUrl::External(
+            base.join("debug.html").unwrap_or(base),
+        ),
+        None => tauri::WebviewUrl::App("debug.html".into()),
+    };
+    logging::info("debug", "window.create", None, json!({ "url": url.to_string() }));
+
+    let window = tauri::WebviewWindowBuilder::new(app, "debug", url)
+        .title("Crown Books — Data flow")
+        .inner_size(1440.0, 900.0)
+        .min_inner_size(1024.0, 640.0)
+        .center()
+        .visible(false)
+        .on_page_load(|_webview, payload| {
+            logging::info(
+                "debug",
+                "window.load",
+                None,
+                json!({ "url": payload.url().to_string() }),
+            );
+        })
+        .build()?;
+
+    // Closing hides rather than destroys, so the window can be reopened for the
+    // life of the process.
+    let handle = window.clone();
+    window.on_window_event(move |event| {
+        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+            api.prevent_close();
+            let _ = handle.hide();
+        }
+    });
+
+    Ok(())
 }
 
 /// Best-effort text from a panic payload, for the log line.
@@ -211,6 +317,7 @@ pub fn run() {
         json!({ "signedIn": session.is_some() }),
     );
 
+    let logs_dir = paths.logs.clone();
     let app_state = state::AppState::new(conn, session, paths);
 
     tauri::Builder::default()
@@ -219,7 +326,41 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .manage(app_state)
-        .invoke_handler(tauri::generate_handler![rpc, log_event])
+        .setup(move |app| {
+            debug::init(&logs_dir, app.handle().clone());
+            #[cfg(debug_assertions)]
+            if let Err(err) = create_debug_window(app.handle()) {
+                logging::error(
+                    "debug",
+                    "window.create.fail",
+                    None,
+                    json!({}),
+                    error::codes::INTERNAL_ERROR,
+                    &err.to_string(),
+                );
+            }
+            Ok(())
+        })
+        .invoke_handler(invoke_handler())
         .run(tauri::generate_context!())
         .expect("error while running Crown Books");
+}
+
+/// The command table. `debug_record` exists only in debug builds, so the
+/// release binary has no route to the trace writer at all.
+#[cfg(debug_assertions)]
+fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static {
+    tauri::generate_handler![
+        rpc,
+        log_event,
+        debug_record,
+        debug_cache,
+        debug_recent,
+        open_debug_window
+    ]
+}
+
+#[cfg(not(debug_assertions))]
+fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static {
+    tauri::generate_handler![rpc, log_event]
 }

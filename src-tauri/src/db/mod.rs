@@ -7,6 +7,7 @@ use std::path::Path;
 
 use rusqlite::Connection;
 
+use crate::debug;
 use crate::error::{AppError, AppResult};
 
 const MIGRATIONS: &[(i64, &str, &str)] = &[
@@ -21,12 +22,15 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
 
 /// Opens the database with the same pragmas Electron used.
 pub fn open(path: &Path) -> AppResult<Connection> {
-    let conn = Connection::open(path)?;
+    let mut conn = Connection::open(path)?;
     conn.execute_batch(
         "PRAGMA journal_mode = WAL;
          PRAGMA foreign_keys = ON;
          PRAGMA busy_timeout = 5000;",
     )?;
+    // Debug builds only: every statement the repositories run is captured as a
+    // child of the command that triggered it. Release builds get a no-op.
+    debug::trace_connection(&mut conn);
     Ok(conn)
 }
 

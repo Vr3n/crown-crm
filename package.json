@@ -30,7 +30,9 @@
     "logs:doctor": "node scripts/logs.mjs doctor",
     "logs:modules": "node scripts/logs.mjs modules",
     "logs:dev": "node scripts/logs.mjs tail --dev --follow",
-    "logs:release": "node scripts/logs.mjs tail --release --follow"
+    "logs:release": "node scripts/logs.mjs tail --release --follow",
+    "debug": "node scripts/debug.mjs",
+    "debug:mcp": "node scripts/debug-mcp.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.12.4",

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useLocation } from 'react-router-dom'
-import { Search, Sun, Moon, LogOut, UserRound, Command } from 'lucide-react'
+import { Search, Sun, Moon, LogOut, UserRound, Command, Bug } from 'lucide-react'
 import { useSession } from '@/context/session-context'
 import { useTheme } from '@/lib/theme'
 import { titleForPath } from '@/lib/navigation'
@@ -78,6 +78,21 @@ export function Topbar(): React.JSX.Element {
       </button>
 
       <div className="flex shrink-0 items-center gap-1">
+        {import.meta.env.DEV && (
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Open the data flow debugger in its own window"
+            title="Data flow debugger — opens in its own window (Ctrl+Shift+D)"
+            className="size-8"
+            onClick={() => {
+              void import('@/debug/open').then((module) => module.openDebugWindow())
+            }}
+          >
+            <Bug className="size-4" strokeWidth={1.75} />
+          </Button>
+        )}
+
         <Button
           variant="ghost"
           size="icon"

@@ -58,3 +58,21 @@ Add logs at module boundaries, not inside loops. Renderer:
 `logger.info(module, event, fields, traceId)`. Backend:
 `logging::info(module, event, ctx.trace_id(), json!({ ... }))`. Never log a
 password, token, secret or PIN. See `docs/27-logging-and-debugging.md`.
+
+For data rather than timing — what a call was given and what it returned, and
+the SQL behind it — use the dev-only data-flow debugger. It is compiled out of
+release builds.
+
+```bash
+npm run debug                          # recent traces
+npm run debug -- trace <traceId>       # call tree with raw input and output
+npm run debug -- sql <traceId>         # the statements a call ran
+npm run debug -- errors                # failing traces
+npm run debug -- doctor                # where the trace files are
+```
+
+In the app: `Ctrl+Shift+D`, or the bug icon in the top bar. It opens in its own
+window so you can watch it beside the screen you are reproducing on. Traces are
+`<data dir>\logs\debug-YYYY-MM-DD.jsonl`. An MCP server
+(`scripts/debug-mcp.mjs`) exposes the same data as tools. See
+`docs/30-data-flow-debugger.md`.

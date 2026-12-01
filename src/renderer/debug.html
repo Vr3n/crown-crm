@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Crown Books — Data flow</title>
+    <!--
+      The debugger's own window. Separate entry so it mounts nothing but the
+      debugger: no router, no auth gate, no query client. Opened by the
+      `open_debug_window` command in a debug build; a production build does not
+      emit this file.
+    -->
+    <script>
+      // A debugger that fails silently is useless. If this window ever comes up
+      // blank, put the reason on screen instead of leaving an empty rectangle.
+      ;(function () {
+        function show(message) {
+          var el = document.getElementById('root')
+          if (!el) return
+          el.textContent = String(message)
+          el.style.cssText =
+            'font:12px/1.6 ui-monospace,monospace;white-space:pre-wrap;padding:16px;color:#9b1c1c'
+        }
+        window.addEventListener('error', function (event) {
+          show(
+            (event.message || 'script error') +
+              '\n' +
+              (event.error && event.error.stack ? event.error.stack : '')
+          )
+        })
+        window.addEventListener('unhandledrejection', function (event) {
+          var reason = event.reason
+          show('unhandled rejection: ' + ((reason && (reason.stack || reason.message)) || reason))
+        })
+        window.addEventListener('load', function () {
+          setTimeout(function () {
+            var el = document.getElementById('root')
+            if (el && !el.textContent && el.childElementCount === 0) {
+              show('debugger module did not mount, and reported no error')
+            }
+          }, 2500)
+        })
+      })()
+    </script>
+  </head>
+
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/debug/debug-main.tsx"></script>
+  </body>
+</html>

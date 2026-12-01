@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { Routes, Route, Navigate, useParams } from 'react-router-dom'
 import type { LucideIcon } from 'lucide-react'
 import {
@@ -46,6 +47,34 @@ import { InvoicePrintPage } from '@/features/invoice/pages/InvoicePrintPage'
 import { ExcelImportPage } from '@/features/imports/pages/ExcelImportPage'
 import { ModulePlaceholder } from '@/pages/module-placeholder'
 import { can, useSession } from '@/context/session-context'
+
+/**
+ * The data-flow debugger runs in its own window. The opener is behind
+ * `import.meta.env.DEV`, so a release build never registers the shortcut and
+ * never renders the button.
+ */
+const openDebugWindow = import.meta.env.DEV
+  ? () => import('@/debug/open').then((module) => module.openDebugWindow())
+  : () => Promise.resolve()
+
+/**
+ * `Ctrl+Shift+D` opens the debugger window from anywhere inside the app,
+ * including the onboarding and print routes, which render without the top bar.
+ * Development only: the handler is not registered in a release build.
+ */
+function useDebugShortcut(): void {
+  useEffect(() => {
+    if (!import.meta.env.DEV) return
+    function onKeyDown(event: KeyboardEvent): void {
+      if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'd') {
+        event.preventDefault()
+        void openDebugWindow()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
+}
 
 function Protected({
   code,
@@ -225,6 +254,7 @@ function InvoicePrintRoute(): React.JSX.Element {
 }
 
 export function AppRoutes(): React.JSX.Element {
+  useDebugShortcut()
   return (
     <Routes>
       <Route
