@@ -5,6 +5,7 @@ import type {
   CellRange,
   FieldKey,
   FieldMapping,
+  GroupRun,
   ImportOptions,
   ImportPlan,
   ImportTarget,
@@ -51,6 +52,7 @@ export type ImportEvent =
   | { type: 'NEXT' }
   | { type: 'BACK' }
   | { type: 'BILL_PROGRESS'; key: string; patch: Partial<BillRun> }
+  | { type: 'GROUP_PROGRESS'; key: string; patch: Partial<GroupRun> }
   | { type: 'FINISHED' }
   | { type: 'RETRY_FAILED' }
   | { type: 'RESET' }
@@ -134,6 +136,13 @@ function withSheet(state: ImportState, sheetName: string): ImportState {
 
 function initialPosting(plan: ImportPlan): PostingState {
   return {
+    groups: plan.groups
+      .filter((group) => group.status !== 'blocked')
+      .map((group) => ({
+        key: group.key,
+        label: group.name,
+        status: 'queued' as const
+      })),
     bills: plan.bills.map((bill) => ({
       key: bill.key,
       label: bill.billNo ?? `Row ${bill.lines[0]?.rowNumber ?? ''}`,
@@ -322,6 +331,19 @@ export function importReducer(state: ImportState, event: ImportEvent): ImportSta
           ...state.posting,
           bills: state.posting.bills.map((bill) =>
             bill.key === event.key ? { ...bill, ...event.patch } : bill
+          )
+        }
+      }
+    }
+
+    case 'GROUP_PROGRESS': {
+      if (!state.posting) return state
+      return {
+        ...state,
+        posting: {
+          ...state.posting,
+          groups: state.posting.groups.map((group) =>
+            group.key === event.key ? { ...group, ...event.patch } : group
           )
         }
       }

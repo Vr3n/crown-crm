@@ -1,4 +1,6 @@
 import type {
+  AccountGroupRow,
+  CreateAccountGroupInput,
   CreateItemInput,
   CreatePartyInput,
   ItemRow,
@@ -24,8 +26,10 @@ export interface ImportRuntime {
   company(): Promise<ImportCompany>
   listParties(): Promise<PartyRow[]>
   listItems(): Promise<ItemRow[]>
+  listGroups(): Promise<AccountGroupRow[]>
   createParty(input: CreatePartyInput): Promise<PartyRow>
   createItem(input: CreateItemInput): Promise<ItemRow>
+  createGroup(input: CreateAccountGroupInput): Promise<AccountGroupRow>
   postVoucher(input: PostVoucherInput): Promise<ImportResult>
 }
 
@@ -48,11 +52,17 @@ export const appRuntime: ImportRuntime = {
   listItems() {
     return window.api.items.list()
   },
+  listGroups() {
+    return window.api.accounts.groups()
+  },
   createParty(input) {
     return window.api.parties.create(input)
   },
   createItem(input) {
     return window.api.items.create(input)
+  },
+  createGroup(input) {
+    return window.api.accounts.groupCreate(input)
   },
   postVoucher(input) {
     return window.api.vouchers.post(input)

@@ -44,6 +44,7 @@ export function BillPreview({
             {bill.lines.length} line{bill.lines.length === 1 ? '' : 's'} · source row
             {bill.lines.length === 1 ? '' : 's'}{' '}
             {bill.lines.map((line) => line.rowNumber).join(', ')}
+            {bill.groupName ? ` · Group ${bill.groupName}` : ''}
           </span>
         </span>
         <span className="font-mono text-[0.9375rem] tabular-nums">

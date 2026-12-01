@@ -15,8 +15,10 @@ function sheet(name: string, rows: CellValue[][]): SheetData {
  *
  * The purchase sheet has a title block above the header and a totals row below
  * the data, so the range step has something real to solve. The sales sheet has
- * an unmatched customer and a free-text service line. The third sheet is a
- * reference list that is not part of the import.
+ * an unmatched customer and a free-text service line. The group sheet lists the
+ * same tree Tally exports, with a child above its parent so the importer has to
+ * sort by depth. The last sheet is a reference list that is not part of the
+ * import.
  */
 export function sampleWorkbook(): WorkbookData {
   return {
@@ -35,9 +37,24 @@ export function sampleWorkbook(): WorkbookData {
           null,
           null,
           null,
+          null,
           null
         ],
-        ['April to June 2026', null, null, null, null, null, null, null, null, null, null, null],
+        [
+          'April to June 2026',
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
         [],
         [
           'Supplier Bill No',
@@ -51,7 +68,8 @@ export function sampleWorkbook(): WorkbookData {
           'Rate',
           'Disc %',
           'GST %',
-          'Place of Supply'
+          'Place of Supply',
+          'Group'
         ],
         [
           'SH-1042',
@@ -65,7 +83,8 @@ export function sampleWorkbook(): WorkbookData {
           3855.93,
           0,
           18,
-          '27'
+          '27',
+          'Sundry Creditors'
         ],
         [
           'SH-1042',
@@ -79,7 +98,8 @@ export function sampleWorkbook(): WorkbookData {
           450,
           0,
           18,
-          '27'
+          '27',
+          'Sundry Creditors'
         ],
         [
           'SH-1042',
@@ -93,7 +113,8 @@ export function sampleWorkbook(): WorkbookData {
           1250,
           5,
           18,
-          '27'
+          '27',
+          'Sundry Creditors'
         ],
         [
           'PT-778',
@@ -107,7 +128,8 @@ export function sampleWorkbook(): WorkbookData {
           12000,
           0,
           18,
-          '27'
+          '27',
+          'Sundry Creditors'
         ],
         [
           'PT-778',
@@ -121,7 +143,8 @@ export function sampleWorkbook(): WorkbookData {
           1800,
           0,
           18,
-          '27'
+          '27',
+          'Sundry Creditors'
         ],
         [
           'KD-311',
@@ -135,7 +158,8 @@ export function sampleWorkbook(): WorkbookData {
           5200,
           10,
           18,
-          '27'
+          '27',
+          'Sundry Creditors'
         ],
         [
           'NS-900',
@@ -149,7 +173,8 @@ export function sampleWorkbook(): WorkbookData {
           320,
           0,
           12,
-          '27'
+          '27',
+          'Sundry Creditors'
         ],
         [
           'SH-1043',
@@ -163,7 +188,8 @@ export function sampleWorkbook(): WorkbookData {
           3900,
           0,
           18,
-          '27'
+          '27',
+          'Sundry Creditors'
         ],
         [
           'PT-779',
@@ -177,7 +203,8 @@ export function sampleWorkbook(): WorkbookData {
           650,
           0,
           18,
-          '27'
+          '27',
+          'Sundry Creditors'
         ],
         [
           'KD-312',
@@ -191,7 +218,8 @@ export function sampleWorkbook(): WorkbookData {
           950,
           0,
           18,
-          '27'
+          '27',
+          'Sundry Creditors'
         ],
         [
           'NS-901',
@@ -205,9 +233,10 @@ export function sampleWorkbook(): WorkbookData {
           315,
           0,
           12,
-          '27'
+          '27',
+          'Sundry Creditors'
         ],
-        ['Total', null, null, null, null, null, 84, null, null, null, null, null],
+        ['Total', null, null, null, null, null, 84, null, null, null, null, null, null],
         [],
         ['Prepared by Priya. Rates are exclusive of GST.']
       ]),
@@ -224,7 +253,8 @@ export function sampleWorkbook(): WorkbookData {
           'Rate',
           'Discount %',
           'GST %',
-          'Place of Supply'
+          'Place of Supply',
+          'Group'
         ],
         [
           'INV-201',
@@ -238,7 +268,8 @@ export function sampleWorkbook(): WorkbookData {
           12000,
           5,
           18,
-          '27'
+          '27',
+          'Sundry Debtors'
         ],
         [
           'INV-201',
@@ -252,7 +283,8 @@ export function sampleWorkbook(): WorkbookData {
           1800,
           0,
           18,
-          '27'
+          '27',
+          'Sundry Debtors'
         ],
         [
           'INV-201',
@@ -266,7 +298,8 @@ export function sampleWorkbook(): WorkbookData {
           500,
           0,
           18,
-          '27'
+          '27',
+          'Sundry Debtors'
         ],
         [
           'INV-202',
@@ -280,7 +313,8 @@ export function sampleWorkbook(): WorkbookData {
           4200,
           0,
           18,
-          '27'
+          '27',
+          'Sundry Debtors'
         ],
         [
           'INV-203',
@@ -294,7 +328,8 @@ export function sampleWorkbook(): WorkbookData {
           1450,
           0,
           18,
-          '27'
+          '27',
+          'Sundry Debtors'
         ],
         [
           'INV-204',
@@ -308,7 +343,8 @@ export function sampleWorkbook(): WorkbookData {
           520,
           0,
           18,
-          '27'
+          '27',
+          'Sundry Debtors'
         ],
         [
           'INV-205',
@@ -322,7 +358,8 @@ export function sampleWorkbook(): WorkbookData {
           1150,
           0,
           18,
-          '27'
+          '27',
+          'Sundry Debtors'
         ],
         [
           'INV-206',
@@ -336,7 +373,8 @@ export function sampleWorkbook(): WorkbookData {
           380,
           0,
           12,
-          '27'
+          '27',
+          'Sundry Debtors'
         ],
         [
           'INV-207',
@@ -350,11 +388,22 @@ export function sampleWorkbook(): WorkbookData {
           750,
           0,
           18,
-          '27'
+          '27',
+          'Sundry Debtors'
         ],
-        ['Total', null, null, null, null, null, 30, null, null, null, null, null],
+        ['Total', null, null, null, null, null, 30, null, null, null, null, null, null],
         [],
         ['Exported from BillDesk on 01-06-2026.']
+      ]),
+      sheet('Group list', [
+        ['Group Name', 'Parent', 'Nature'],
+        ['Sundry Debtors', 'Current Assets', null],
+        ['Bank Accounts', 'Current Assets', null],
+        ['Cash-in-Hand', 'Current Assets', null],
+        ['Current Assets', null, 'ASSET'],
+        ['Duties & Taxes', 'Current Liabilities', null],
+        ['Sundry Creditors', 'Current Liabilities', null],
+        ['Current Liabilities', null, 'LIABILITY']
       ]),
       sheet('Party list', [
         ['Name', 'GSTIN', 'Type', 'Phone'],

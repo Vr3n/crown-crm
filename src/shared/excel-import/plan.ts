@@ -1,7 +1,8 @@
-import type { ItemRow, PartyRow } from '../contracts/masters'
+import type { AccountGroupRow, ItemRow, PartyRow } from '../contracts/masters'
 import type { PostVoucherInput } from '../contracts/vouchers'
 import { applyBps, roundHalfUpDiv, splitInclusivePrice } from '../price'
 import { autoMap } from './automap'
+import { groupKey, planGroups } from './groups'
 import {
   cellText,
   isBlankRow,
@@ -27,7 +28,8 @@ import type {
   NewParty,
   ParsedRow,
   PartyResolutionMap,
-  RowIssue
+  RowIssue,
+  SourceGroup
 } from './types'
 
 export interface BuildPlanInput {
@@ -42,6 +44,10 @@ export interface BuildPlanInput {
   partyResolutions: PartyResolutionMap
   companyStateCode: string
   roundOffMode: string
+  /** The group sheet, when the workbook has one. */
+  sourceGroups?: SourceGroup[]
+  /** The company's groups, so a duplicate name is reused instead of created. */
+  existingGroups?: AccountGroupRow[]
 }
 
 const GSTIN_PATTERN = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z]$/
@@ -163,6 +169,7 @@ function parseRows(input: BuildPlanInput, itemIndex: Map<string, ItemRow>): Pars
       .toUpperCase()
       .replace(/\s+/g, '')
     const partyGstin = partyGstinRaw || null
+    const partyGroup = cellText(read(row, mapping, 'partyGroup')) || null
     const dueDate = parseDateCell(read(row, mapping, 'dueDate'))
     const placeOfSupply = parseStateCode(read(row, mapping, 'placeOfSupply'))
     const narration = cellText(read(row, mapping, 'narration')) || null
@@ -405,6 +412,7 @@ function parseRows(input: BuildPlanInput, itemIndex: Map<string, ItemRow>): Pars
       date,
       partyName,
       partyGstin,
+      partyGroup,
       dueDate,
       placeOfSupply,
       narration,
@@ -505,7 +513,13 @@ export function buildPlan(input: BuildPlanInput): ImportPlan {
   } = input
   const itemIndex = buildItemIndex(items)
   const rows = parseRows(input, itemIndex)
-  const planIssues: RowIssue[] = []
+  const groupPlan = planGroups(input.sourceGroups ?? [], input.existingGroups ?? [])
+  const groupByKey = new Map(groupPlan.map((group) => [group.key, group]))
+  const knownGroupKeys = new Set([
+    ...groupByKey.keys(),
+    ...(input.existingGroups ?? []).map((group) => groupKey(group.name))
+  ])
+  const planIssues: RowIssue[] = groupPlan.flatMap((group) => group.issues)
   const newParties = new Map<string, NewParty>()
   const newItems = new Map<string, NewItem>()
   let freeTextLines = 0
@@ -615,6 +629,32 @@ export function buildPlan(input: BuildPlanInput): ImportPlan {
         code: 'DATE_CONFLICT',
         message: `Bill ${first.billNo ?? first.rowNumber} has more than one date. The first date is used.`,
         fix: 'Check the bill date column.'
+      })
+    }
+
+    const ledgerGroups = [
+      ...new Set(groupRows.map((row) => row.partyGroup).filter((name): name is string => !!name))
+    ]
+    const groupName = ledgerGroups[0] ?? null
+    const billGroupKey = groupName ? groupKey(groupName) : null
+    if (ledgerGroups.length > 1) {
+      addIssue(billIssues, {
+        rowNumber: first.rowNumber,
+        field: 'partyGroup',
+        severity: 'warning',
+        code: 'GROUP_CONFLICT',
+        message: `Bill ${first.billNo ?? first.rowNumber} names more than one account group. "${groupName}" is used.`,
+        fix: 'Use one group for every line of the bill.'
+      })
+    }
+    if (billGroupKey && !knownGroupKeys.has(billGroupKey)) {
+      addIssue(billIssues, {
+        rowNumber: first.rowNumber,
+        field: 'partyGroup',
+        severity: 'warning',
+        code: 'GROUP_UNKNOWN',
+        message: `"${groupName}" is not in the group sheet or in your groups. The ledger imports without it.`,
+        fix: 'Add the group to the group sheet, or correct the Group column.'
       })
     }
 
@@ -730,6 +770,8 @@ export function buildPlan(input: BuildPlanInput): ImportPlan {
       partyGstin,
       partyId: party?.id ?? null,
       partyAction,
+      groupKey: billGroupKey,
+      groupName,
       placeOfSupply,
       narration: first.narration,
       lines,
@@ -771,6 +813,9 @@ export function buildPlan(input: BuildPlanInput): ImportPlan {
     blockedBills: bills.filter((bill) => bill.status === 'blocked').length,
     newParties: newParties.size,
     newItems: newItems.size,
+    newGroups: groupPlan.filter((group) => group.status === 'create').length,
+    reusedGroups: groupPlan.filter((group) => group.status === 'reuse').length,
+    blockedGroups: groupPlan.filter((group) => group.status === 'blocked').length,
     freeTextLines
   }
 
@@ -787,6 +832,7 @@ export function buildPlan(input: BuildPlanInput): ImportPlan {
   return {
     target,
     bills,
+    groups: groupPlan,
     issues,
     newParties: [...newParties.values()],
     newItems: [...newItems.values()],

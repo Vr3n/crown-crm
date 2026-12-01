@@ -5,6 +5,7 @@ import type { ImportTarget, RowIssue } from '@shared/excel-import/types'
 
 function fieldLabel(target: ImportTarget, field: RowIssue['field']): string {
   if (field === 'row') return 'Row'
+  if (field === 'group') return 'Account group'
   return fieldsFor(target).find((row) => row.key === field)?.label ?? field
 }
 

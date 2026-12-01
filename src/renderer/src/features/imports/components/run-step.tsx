@@ -31,6 +31,8 @@ export function RunStep({
   linkVouchers,
   createdParties,
   createdItems,
+  createdGroups,
+  reusedGroups,
   onRetry,
   onReset,
   onViewList
@@ -40,6 +42,8 @@ export function RunStep({
   linkVouchers: boolean
   createdParties: number
   createdItems: number
+  createdGroups: number
+  reusedGroups: number
   onRetry: () => void
   onReset: () => void
   onViewList: () => void
@@ -147,6 +151,8 @@ export function RunStep({
             failed={failed.length}
             newParties={createdParties}
             newItems={createdItems}
+            newGroups={createdGroups}
+            reusedGroups={reusedGroups}
           />
         </div>
       </section>

@@ -6,17 +6,51 @@ import { MemoryRouter } from 'react-router-dom'
 import * as XLSX from 'xlsx'
 import { ExcelImportPage } from '@/features/imports/pages/ExcelImportPage'
 import { createDemoRuntime } from '@/features/imports/lib/demo-runtime'
+import type { ImportRuntime } from '@/features/imports/lib/runtime'
+import type { CreateAccountGroupInput } from '@shared/contracts/masters'
 
-function renderPage(): void {
+function renderPage(runtime: ImportRuntime = createDemoRuntime()): void {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
-        <ExcelImportPage runtime={createDemoRuntime()} />
+        <ExcelImportPage runtime={runtime} />
       </MemoryRouter>
     </QueryClientProvider>
   )
 }
+
+function xlsxFile(sheets: { name: string; rows: unknown[][] }[], fileName: string): File {
+  const workbook = XLSX.utils.book_new()
+  for (const sheet of sheets) {
+    XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(sheet.rows), sheet.name)
+  }
+  const buffer = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' }) as ArrayBuffer
+  return new File([buffer], fileName, {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  })
+}
+
+function recordingRuntime(): {
+  runtime: ImportRuntime
+  created: { id: number; name: string; parentId: number | null }[]
+} {
+  const base = createDemoRuntime()
+  const created: { id: number; name: string; parentId: number | null }[] = []
+  return {
+    created,
+    runtime: {
+      ...base,
+      createGroup: async (input: CreateAccountGroupInput) => {
+        const row = await base.createGroup(input)
+        created.push({ id: row.id, name: input.name, parentId: input.parentId ?? null })
+        return row
+      }
+    }
+  }
+}
+
+const BILL_HEADER = ['Bill No', 'Date', 'Supplier', 'Item', 'Qty', 'Rate', 'GST %', 'Group']
 
 async function openSample(user: UserEvent): Promise<void> {
   renderPage()
@@ -46,6 +80,8 @@ describe('Excel importer page', () => {
       await screen.findByRole('heading', { name: 'Purchase bills to create' })
     ).toBeInTheDocument()
     expect(screen.getByText('Will be created as a new supplier')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Account groups' })).toBeInTheDocument()
+    expect(screen.getByText(/5 to create, 2 already in your books and reused/i)).toBeInTheDocument()
 
     const importButton = screen.getByRole('button', { name: /import 8 purchase bills/i })
     await waitFor(() => expect(importButton).toBeEnabled())
@@ -56,6 +92,9 @@ describe('Excel importer page', () => {
     ).toBeInTheDocument()
     const newSuppliers = screen.getAllByText('New suppliers').find((node) => node.tagName === 'P')
     expect(newSuppliers?.parentElement?.textContent).toContain('1')
+    expect(
+      screen.getByText('Account groups: 5 created, 2 already existed and were reused.')
+    ).toBeInTheDocument()
   })
 
   it('blocks on an unresolved supplier and clears when the user chooses create', async () => {
@@ -135,5 +174,101 @@ describe('Excel importer page', () => {
 
     const importButton = screen.getByRole('button', { name: /import 7 sales invoices/i })
     await waitFor(() => expect(importButton).toBeEnabled())
+  })
+})
+
+describe('Excel importer account groups', () => {
+  it('writes a shuffled group tree parent first and assigns the ledger group', async () => {
+    const user = userEvent.setup()
+    const { runtime, created } = recordingRuntime()
+    renderPage(runtime)
+    const file = xlsxFile(
+      [
+        {
+          name: 'Bills',
+          rows: [
+            BILL_HEADER,
+            ['A-1', '05-04-2026', 'Sharma Traders', 'SSD 256GB', 1, 100, 18, 'Machinery']
+          ]
+        },
+        {
+          name: 'Groups',
+          rows: [
+            ['Group Name', 'Parent', 'Nature'],
+            ['Plant', 'Fixed Assets', null],
+            ['Machinery', 'Plant', null],
+            ['Fixed Assets', null, 'ASSET']
+          ]
+        }
+      ],
+      'groups.xlsx'
+    )
+
+    await user.upload(screen.getByLabelText('Choose an Excel file'), file)
+    await screen.findByRole('heading', { name: 'Sheet and range' })
+    await user.click(screen.getByRole('button', { name: /map columns/i }))
+    await screen.findByRole('heading', { name: 'Match your columns' })
+    await user.click(screen.getByRole('button', { name: /check rows/i }))
+
+    await screen.findByRole('heading', { name: 'Purchase bills to create' })
+    expect(screen.getByText(/Group Machinery/)).toBeInTheDocument()
+
+    const importButton = screen.getByRole('button', { name: /import 1 purchase bill/i })
+    await waitFor(() => expect(importButton).toBeEnabled())
+    await user.click(importButton)
+    await screen.findByRole('heading', { name: '1 purchase bill posted' }, { timeout: 10_000 })
+
+    expect(created.map((group) => group.name)).toEqual(['Fixed Assets', 'Plant', 'Machinery'])
+    const [fixedAssets, plant, machinery] = created
+    expect(fixedAssets.parentId).toBeNull()
+    expect(plant.parentId).toBe(fixedAssets.id)
+    expect(machinery.parentId).toBe(plant.id)
+  })
+
+  it('reports a cycle as an issue row and imports the bills anyway', async () => {
+    const user = userEvent.setup()
+    const { runtime, created } = recordingRuntime()
+    renderPage(runtime)
+    const file = xlsxFile(
+      [
+        {
+          name: 'Bills',
+          rows: [
+            BILL_HEADER,
+            ['A-1', '05-04-2026', 'Sharma Traders', 'SSD 256GB', 1, 100, 18, 'Good']
+          ]
+        },
+        {
+          name: 'Groups',
+          rows: [
+            ['Group Name', 'Parent', 'Nature'],
+            ['Loop A', 'Loop B', null],
+            ['Loop B', 'Loop A', null],
+            ['Good', null, 'ASSET']
+          ]
+        }
+      ],
+      'cycle.xlsx'
+    )
+
+    await user.upload(screen.getByLabelText('Choose an Excel file'), file)
+    await screen.findByRole('heading', { name: 'Sheet and range' })
+    await user.click(screen.getByRole('button', { name: /map columns/i }))
+    await screen.findByRole('heading', { name: 'Match your columns' })
+    await user.click(screen.getByRole('button', { name: /check rows/i }))
+
+    await screen.findByRole('heading', { name: 'Purchase bills to create' })
+    expect(screen.getByText(/"Loop A" sits inside a loop/i)).toBeInTheDocument()
+    expect(
+      screen.getByText(/2 skipped because the sheet cannot make a valid tree/i)
+    ).toBeInTheDocument()
+
+    const importButton = screen.getByRole('button', { name: /import 1 purchase bill/i })
+    await waitFor(() => expect(importButton).toBeEnabled())
+    await user.click(importButton)
+    expect(
+      await screen.findByRole('heading', { name: '1 purchase bill posted' }, { timeout: 10_000 })
+    ).toBeInTheDocument()
+    expect(created.map((group) => group.name)).toEqual(['Good'])
   })
 })

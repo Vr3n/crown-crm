@@ -5,7 +5,13 @@ import {
   mappingIsComplete
 } from '../../src/shared/excel-import/automap'
 import { detectHeaderRow, suggestTableRange } from '../../src/shared/excel-import/parse'
-import { buildPlan, buildVoucherInput, requestIdFor } from '../../src/shared/excel-import/plan'
+import {
+  buildPlan,
+  buildVoucherInput,
+  requestIdFor,
+  type BuildPlanInput
+} from '../../src/shared/excel-import/plan'
+import { groupKey, planGroups, readGroupSheet } from '../../src/shared/excel-import/groups'
 import {
   normalizePartyName,
   parseDateCell,
@@ -22,11 +28,12 @@ import type {
   ImportPlan,
   ImportTarget,
   PartyResolutionMap,
-  SheetData
+  SheetData,
+  SourceGroup
 } from '../../src/shared/excel-import/types'
 import { createDemoRuntime } from '../../src/renderer/src/features/imports/lib/demo-runtime'
 import { sampleWorkbook } from '../../src/renderer/src/features/imports/lib/sample-workbook'
-import type { ItemRow, PartyRow } from '../../src/shared/contracts/masters'
+import type { AccountGroupRow, ItemRow, PartyRow } from '../../src/shared/contracts/masters'
 
 let parties: PartyRow[] = []
 let items: ItemRow[] = []
@@ -47,7 +54,8 @@ function planFor(
   sheet: SheetData,
   target: ImportTarget,
   options: Partial<ImportOptions> = {},
-  partyResolutions: PartyResolutionMap = {}
+  partyResolutions: PartyResolutionMap = {},
+  extra: Pick<BuildPlanInput, 'sourceGroups' | 'existingGroups'> = {}
 ): ImportPlan {
   const range = suggestTableRange(sheet.rows, sheet.name, target)
   const headerRow = detectHeaderRow(sheet.rows, range, target)
@@ -63,7 +71,8 @@ function planFor(
     items,
     partyResolutions,
     companyStateCode: '27',
-    roundOffMode: 'INVOICE'
+    roundOffMode: 'INVOICE',
+    ...extra
   })
 }
 
@@ -110,7 +119,7 @@ describe('finding the table in a real sheet', () => {
     expect(range.startRow).toBe(3)
     expect(range.endRow).toBe(14)
     expect(range.startCol).toBe(0)
-    expect(range.endCol).toBe(11)
+    expect(range.endCol).toBe(12)
     expect(detectHeaderRow(sheet.rows, range, 'PURCHASE')).toBe(3)
   })
 
@@ -163,6 +172,7 @@ describe('finding the table in a real sheet', () => {
     expect(mapping.discount).toBe(9)
     expect(mapping.gst).toBe(10)
     expect(mapping.placeOfSupply).toBe(11)
+    expect(mapping.partyGroup).toBe(12)
     expect(missingRequiredFields('PURCHASE', mapping)).toEqual([])
     expect(mappingIsComplete('PURCHASE', mapping)).toBe(true)
   })
@@ -329,5 +339,209 @@ describe('row validation', () => {
     const dateIssue = plan.issues.find((issue) => issue.code === 'DATE_INVALID')
     expect(dateIssue?.rowNumber).toBe(2)
     expect(dateIssue?.fix).toMatch(/13-05-2026/)
+  })
+})
+
+describe('importing the account group tree', () => {
+  function groupRow(
+    id: number,
+    name: string,
+    nature: AccountGroupRow['nature'],
+    depth: number
+  ): AccountGroupRow {
+    return {
+      id,
+      name,
+      parentId: null,
+      nature,
+      sortOrder: id,
+      isSystem: false,
+      isActive: true,
+      depth,
+      accountCount: 0,
+      childCount: 0
+    }
+  }
+
+  function chain(levels: number): SourceGroup[] {
+    return Array.from({ length: levels }, (_, index) => ({
+      rowNumber: index + 2,
+      name: `Level ${index + 1}`,
+      parentName: index === 0 ? null : `Level ${index}`,
+      nature: index === 0 ? ('ASSET' as const) : null
+    }))
+  }
+
+  function purchasePlanWith(
+    sourceGroups: SourceGroup[],
+    existingGroups: AccountGroupRow[] = []
+  ): ImportPlan {
+    return planFor(
+      sheetNamed('Purchases Apr-Jun'),
+      'PURCHASE',
+      {},
+      {},
+      {
+        sourceGroups,
+        existingGroups
+      }
+    )
+  }
+
+  it('reads the group sheet and orders every parent before its child', () => {
+    const groups = planGroups(readGroupSheet(sampleWorkbook().sheets), [])
+    expect(groups).toHaveLength(7)
+    expect(groups.every((group) => group.status === 'create')).toBe(true)
+    expect(groups.map((group) => group.name)).toEqual([
+      'Current Assets',
+      'Current Liabilities',
+      'Sundry Debtors',
+      'Bank Accounts',
+      'Cash-in-Hand',
+      'Duties & Taxes',
+      'Sundry Creditors'
+    ])
+    groups.forEach((group, index) => {
+      if (!group.parentKey) return
+      const parent = groups.findIndex((row) => row.key === group.parentKey)
+      expect(parent).toBeGreaterThanOrEqual(0)
+      expect(parent).toBeLessThan(index)
+    })
+  })
+
+  it('prefers a sheet named for groups over a ledger list with a parent column', () => {
+    const ledger: SheetData = {
+      name: 'Ledgers',
+      rows: [
+        ['Name', 'Parent'],
+        ['Sharma Traders', 'Sundry Debtors']
+      ],
+      rowCount: 2,
+      colCount: 2
+    }
+    const tree: SheetData = {
+      name: 'Groups',
+      rows: [
+        ['Group Name', 'Parent', 'Nature'],
+        ['Sundry Debtors', null, 'ASSET']
+      ],
+      rowCount: 2,
+      colCount: 3
+    }
+    expect(readGroupSheet([ledger, tree])).toEqual([
+      { rowNumber: 2, name: 'Sundry Debtors', parentName: null, nature: 'ASSET' }
+    ])
+  })
+
+  it('inherits the parent nature, so a child is never given its own', () => {
+    const groups = planGroups(
+      [
+        { rowNumber: 2, name: 'Fixed Assets', parentName: null, nature: 'ASSET' },
+        { rowNumber: 3, name: 'Plant', parentName: 'Fixed Assets', nature: 'EXPENSE' },
+        { rowNumber: 4, name: 'Machinery', parentName: 'Plant', nature: null }
+      ],
+      []
+    )
+    const machinery = groups.find((group) => group.name === 'Machinery')
+    expect(machinery?.nature).toBe('ASSET')
+    expect(machinery?.depth).toBe(2)
+    expect(machinery?.parentKey).toBe(groupKey('Plant'))
+  })
+
+  it('assigns each bill to the group its ledger names', () => {
+    const plan = purchasePlanWith(readGroupSheet(sampleWorkbook().sheets))
+    expect(plan.canImport).toBe(true)
+    expect(plan.stats.newGroups).toBe(7)
+    expect(plan.bills.every((bill) => bill.groupName === 'Sundry Creditors')).toBe(true)
+    expect(plan.bills[0].groupKey).toBe('sundry creditors')
+    expect(plan.issues.some((issue) => issue.code === 'GROUP_UNKNOWN')).toBe(false)
+  })
+
+  it('reuses a group that already exists by name and drops it from the tree', () => {
+    const existing = [
+      groupRow(1, 'Current Assets', 'ASSET', 0),
+      groupRow(2, 'Current Liabilities', 'LIABILITY', 0),
+      groupRow(3, 'Sundry Creditors', 'LIABILITY', 1)
+    ]
+    const plan = purchasePlanWith(readGroupSheet(sampleWorkbook().sheets), existing)
+    expect(plan.stats.reusedGroups).toBe(3)
+    expect(plan.stats.newGroups).toBe(4)
+    const reused = plan.groups.find((group) => group.name === 'Sundry Creditors')
+    expect(reused?.status).toBe('reuse')
+    expect(reused?.existingGroupId).toBe(3)
+    expect(plan.bills[0].groupKey).toBe('sundry creditors')
+  })
+
+  it('reuses a group the ledger names even when the sheet does not list it', () => {
+    const existing = [groupRow(9, 'Sundry Creditors', 'LIABILITY', 1)]
+    const plan = purchasePlanWith([], existing)
+    expect(plan.stats.reusedGroups).toBe(0)
+    expect(plan.bills[0].groupKey).toBe('sundry creditors')
+    expect(plan.issues.some((issue) => issue.code === 'GROUP_UNKNOWN')).toBe(false)
+  })
+
+  it('turns a cycle into an issue row and still imports every bill', () => {
+    const source: SourceGroup[] = [
+      { rowNumber: 2, name: 'Sundry Creditors', parentName: null, nature: 'LIABILITY' },
+      { rowNumber: 3, name: 'Loop A', parentName: 'Loop B', nature: null },
+      { rowNumber: 4, name: 'Loop B', parentName: 'Loop A', nature: null }
+    ]
+    const plan = purchasePlanWith(source)
+    expect(plan.stats.blockedGroups).toBe(2)
+    expect(plan.canImport).toBe(true)
+    expect(plan.stats.blockedBills).toBe(0)
+    const cycle = plan.issues.find((issue) => issue.code === 'GROUP_CYCLE')
+    expect(cycle?.message).toContain('Loop A')
+    expect(cycle?.field).toBe('group')
+    expect(plan.bills.every((bill) => bill.status === 'ready')).toBe(true)
+  })
+
+  it('reports a parent that is not in the sheet and blocks only that branch', () => {
+    const groups = planGroups(
+      [
+        { rowNumber: 2, name: 'Orphan', parentName: 'Nowhere', nature: null },
+        { rowNumber: 3, name: 'Orphan Child', parentName: 'Orphan', nature: null },
+        { rowNumber: 4, name: 'Bank', parentName: null, nature: 'ASSET' }
+      ],
+      []
+    )
+    const orphan = groups.find((group) => group.name === 'Orphan')
+    expect(orphan?.status).toBe('blocked')
+    expect(orphan?.issues[0].code).toBe('GROUP_PARENT_MISSING')
+    const child = groups.find((group) => group.name === 'Orphan Child')
+    expect(child?.issues[0].code).toBe('GROUP_PARENT_BLOCKED')
+    expect(groups.find((group) => group.name === 'Bank')?.status).toBe('create')
+  })
+
+  it('allows the depth the repository allows and refuses the level below it', () => {
+    // repo.rs counts a primary group at depth 0, so root plus six children is
+    // the deepest chain a hand-created tree may have.
+    const allowed = planGroups(chain(7), [])
+    expect(allowed.every((group) => group.status === 'create')).toBe(true)
+    expect(Math.max(...allowed.map((group) => group.depth))).toBe(6)
+
+    const refused = planGroups(chain(9), [])
+    const tooDeep = refused.find((group) => group.name === 'Level 8')
+    expect(tooDeep?.status).toBe('blocked')
+    expect(tooDeep?.issues[0].code).toBe('GROUP_TOO_DEEP')
+    const below = refused.find((group) => group.name === 'Level 9')
+    expect(below?.issues[0].code).toBe('GROUP_PARENT_BLOCKED')
+  })
+
+  it('needs a nature on a primary group and keeps one row for a repeated name', () => {
+    const groups = planGroups(
+      [
+        { rowNumber: 2, name: 'Nameless Nature', parentName: null, nature: null },
+        { rowNumber: 3, name: 'Bank', parentName: null, nature: 'ASSET' },
+        { rowNumber: 4, name: 'BANK', parentName: null, nature: 'LIABILITY' }
+      ],
+      []
+    )
+    expect(groups.find((group) => group.name === 'Nameless Nature')?.issues[0].code).toBe(
+      'GROUP_NATURE_MISSING'
+    )
+    const bank = groups.filter((group) => group.key === groupKey('Bank'))
+    expect(bank).toHaveLength(1)
+    expect(bank[0].issues.some((issue) => issue.code === 'GROUP_DUPLICATE_SOURCE')).toBe(true)
   })
 })

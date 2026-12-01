@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import { autoMap } from '../../src/shared/excel-import/automap'
+import { readGroupSheet } from '../../src/shared/excel-import/groups'
 import {
   canContinue,
   createInitialState,
@@ -39,7 +40,8 @@ function purchasePlan(): ImportPlan {
     items,
     partyResolutions: {},
     companyStateCode: '27',
-    roundOffMode: 'INVOICE'
+    roundOffMode: 'INVOICE',
+    sourceGroups: readGroupSheet(sampleWorkbook().sheets)
   })
 }
 
@@ -74,6 +76,8 @@ describe('import state machine', () => {
     expect(state.step).toBe('importing')
     expect(state.posting?.bills).toHaveLength(8)
     expect(state.posting?.bills.every((bill) => bill.status === 'queued')).toBe(true)
+    expect(state.posting?.groups).toHaveLength(7)
+    expect(state.posting?.groups.every((group) => group.status === 'queued')).toBe(true)
   })
 
   it('blocks a range with no header and a mapping with a missing field', () => {
@@ -124,6 +128,38 @@ describe('import state machine', () => {
     expect(state.step).toBe('range')
     expect(state.file).not.toBeNull()
     expect(state.mapping).toEqual({})
+  })
+
+  it('keeps a group result separate from the bills and never retries a created group', () => {
+    let state = importReducer(createInitialState(), {
+      type: 'FILE_LOADED',
+      file: sampleWorkbook()
+    })
+    state = importReducer(state, { type: 'NEXT' })
+    state = importReducer(state, { type: 'NEXT' })
+    state = importReducer(state, { type: 'SET_PLAN', plan: purchasePlan() })
+    state = importReducer(state, { type: 'NEXT' })
+
+    const firstGroup = state.posting?.groups[0]
+    if (!firstGroup) throw new Error('Expected queued groups')
+    state = importReducer(state, {
+      type: 'GROUP_PROGRESS',
+      key: firstGroup.key,
+      patch: { status: 'created', groupId: 7 }
+    })
+    expect(state.posting?.groups[0]).toMatchObject({ status: 'created', groupId: 7 })
+    expect(state.posting?.bills.every((bill) => bill.status === 'queued')).toBe(true)
+
+    const firstBill = state.posting?.bills[0]
+    if (!firstBill) throw new Error('Expected queued bills')
+    state = importReducer(state, {
+      type: 'BILL_PROGRESS',
+      key: firstBill.key,
+      patch: { status: 'failed', error: 'Duplicate supplier bill.' }
+    })
+    state = importReducer(state, { type: 'FINISHED' })
+    state = importReducer(state, { type: 'RETRY_FAILED' })
+    expect(state.posting?.groups[0]).toMatchObject({ status: 'created', groupId: 7 })
   })
 
   it('finishes a run and retries only the failed bills', () => {

@@ -6,6 +6,8 @@
  * run in Rust without changing the shape of a plan.
  */
 
+import type { AccountGroupNature } from '../contracts/masters'
+
 export type ImportTarget = 'PURCHASE' | 'SALES'
 
 /** A cell as the spreadsheet library returns it. Dates stay dates. */
@@ -33,6 +35,31 @@ export interface CellRange {
   endCol: number
 }
 
+/** One row of the group sheet, before any tree is built. */
+export interface SourceGroup {
+  /** 1-based Excel row, so an issue can point at it. */
+  rowNumber: number
+  name: string
+  parentName: string | null
+  nature: AccountGroupNature | null
+}
+
+export type GroupAction = 'create' | 'reuse' | 'blocked'
+
+/** A group the run will create or reuse, in the order it must be written. */
+export interface ImportGroup {
+  /** Normalised name; stable across retries and used to match a ledger. */
+  key: string
+  name: string
+  parentKey: string | null
+  nature: AccountGroupNature
+  /** Zero-based, the repository's meaning: a primary group is 0. */
+  depth: number
+  status: GroupAction
+  existingGroupId: number | null
+  issues: RowIssue[]
+}
+
 export interface Selection {
   range: CellRange
   /** Absolute row index of the column names. Null means the sheet has none. */
@@ -44,6 +71,7 @@ export type FieldKey =
   | 'date'
   | 'party'
   | 'partyGstin'
+  | 'partyGroup'
   | 'dueDate'
   | 'placeOfSupply'
   | 'narration'
@@ -96,7 +124,7 @@ export type IssueSeverity = 'error' | 'warning'
 export interface RowIssue {
   /** 1-based Excel row, so the user can find it. */
   rowNumber: number
-  field: FieldKey | 'row'
+  field: FieldKey | 'row' | 'group'
   severity: IssueSeverity
   code: string
   message: string
@@ -109,6 +137,7 @@ export interface ParsedRow {
   date: string | null
   partyName: string
   partyGstin: string | null
+  partyGroup: string | null
   dueDate: string | null
   placeOfSupply: string | null
   narration: string | null
@@ -156,6 +185,9 @@ export interface ImportBill {
   partyGstin: string | null
   partyId: number | null
   partyAction: PartyAction
+  /** The account group this ledger sits under, as written in the file. */
+  groupKey: string | null
+  groupName: string | null
   placeOfSupply: string | null
   narration: string | null
   lines: ImportLine[]
@@ -191,12 +223,16 @@ export interface ImportStats {
   blockedBills: number
   newParties: number
   newItems: number
+  newGroups: number
+  reusedGroups: number
+  blockedGroups: number
   freeTextLines: number
 }
 
 export interface ImportPlan {
   target: ImportTarget
   bills: ImportBill[]
+  groups: ImportGroup[]
   issues: RowIssue[]
   newParties: NewParty[]
   newItems: NewItem[]
@@ -206,6 +242,17 @@ export interface ImportPlan {
 }
 
 export type BillRunStatus = 'queued' | 'posting' | 'posted' | 'failed'
+
+export type GroupRunStatus = 'queued' | 'creating' | 'created' | 'reused' | 'failed'
+
+/** One group write in the run, so the page can show what happened to the tree. */
+export interface GroupRun {
+  key: string
+  label: string
+  status: GroupRunStatus
+  groupId?: number
+  error?: string
+}
 
 export interface BillRun {
   key: string
@@ -219,6 +266,7 @@ export interface BillRun {
 }
 
 export interface PostingState {
+  groups: GroupRun[]
   bills: BillRun[]
   startedAt: number
   finishedAt?: number

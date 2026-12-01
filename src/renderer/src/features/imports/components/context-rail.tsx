@@ -43,12 +43,16 @@ export function ContextRail({
   state,
   plan,
   createdParties,
-  createdItems
+  createdItems,
+  createdGroups,
+  reusedGroups
 }: {
   state: ImportState
   plan: ImportPlan | null
   createdParties?: number
   createdItems?: number
+  createdGroups?: number
+  reusedGroups?: number
 }): React.JSX.Element {
   const guidance = GUIDANCE[state.step]
   const role = state.target === 'PURCHASE' ? 'suppliers' : 'customers'
@@ -86,6 +90,26 @@ export function ContextRail({
                     : plan.stats.newItems
                 )}
               />
+              {plan.stats.newGroups + plan.stats.reusedGroups > 0 ? (
+                <Row
+                  label="New groups"
+                  value={String(
+                    state.step === 'done'
+                      ? (createdGroups ?? plan.stats.newGroups)
+                      : plan.stats.newGroups
+                  )}
+                />
+              ) : null}
+              {plan.stats.reusedGroups > 0 ? (
+                <Row
+                  label="Reused groups"
+                  value={String(
+                    state.step === 'done'
+                      ? (reusedGroups ?? plan.stats.reusedGroups)
+                      : plan.stats.reusedGroups
+                  )}
+                />
+              ) : null}
               {plan.stats.freeTextLines > 0 ? (
                 <Row label="Free-text lines" value={String(plan.stats.freeTextLines)} />
               ) : null}

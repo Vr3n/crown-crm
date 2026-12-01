@@ -9,6 +9,7 @@ import type {
   PartyResolutionMap
 } from '@shared/excel-import/types'
 import { BillPreview } from './bill-preview'
+import { GroupPreview } from './group-preview'
 import { IssueList } from './issue-list'
 import { PartyResolutionPanel } from './party-resolution'
 import { ImportSummary } from './summary'
@@ -51,6 +52,8 @@ export function ReviewStep({
   return (
     <div className="flex flex-col gap-3">
       <ImportSummary plan={plan} />
+
+      <GroupPreview groups={plan.groups} />
 
       {partiesError ? (
         <div

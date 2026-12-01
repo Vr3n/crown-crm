@@ -17,6 +17,7 @@ import {
   type ImportStep
 } from '@shared/excel-import/machine'
 import { buildPlan, buildVoucherInput, partyKey, requestIdFor } from '@shared/excel-import/plan'
+import { groupKey, readGroupSheet } from '@shared/excel-import/groups'
 import type { ImportBill, ImportPlan, ImportTarget } from '@shared/excel-import/types'
 import { ContextRail } from '../components/context-rail'
 import { ImportStepper } from '../components/import-stepper'
@@ -45,13 +46,9 @@ function errorMessage(error: unknown): string {
 function withTimeout<T>(promise: Promise<T>, label: string, traceId: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => {
-      logger.error(
-        'import',
-        'timeout',
-        { label, timeoutMs: RUNTIME_TIMEOUT_MS },
-        traceId,
-        { message: `${label} did not respond within ${RUNTIME_TIMEOUT_MS / 1000} seconds.` }
-      )
+      logger.error('import', 'timeout', { label, timeoutMs: RUNTIME_TIMEOUT_MS }, traceId, {
+        message: `${label} did not respond within ${RUNTIME_TIMEOUT_MS / 1000} seconds.`
+      })
       reject(
         new Error(
           `${label} did not respond within ${RUNTIME_TIMEOUT_MS / 1000} seconds. This bill was stopped so the rest could continue.`
@@ -85,11 +82,17 @@ export function ExcelImportPage({
   const [state, dispatch] = useReducer(importReducer, undefined, () => createInitialState())
   const [readingFile, setReadingFile] = useState(false)
   const [runNonce, setRunNonce] = useState(0)
-  const [createdCounts, setCreatedCounts] = useState({ parties: 0, items: 0 })
+  const [createdCounts, setCreatedCounts] = useState({
+    parties: 0,
+    items: 0,
+    groups: 0,
+    reusedGroups: 0
+  })
   const stateRef = useRef(state)
   const runningRef = useRef(false)
   const createdParties = useRef(new Map<string, number>())
   const createdItems = useRef(new Map<string, number>())
+  const groupIds = useRef(new Map<string, number>())
 
   const partiesQuery = useQuery({
     queryKey: ['import', 'parties', runtime.source],
@@ -99,6 +102,11 @@ export function ExcelImportPage({
   const itemsQuery = useQuery({
     queryKey: ['import', 'items', runtime.source],
     queryFn: () => runtime.listItems(),
+    staleTime: 30_000
+  })
+  const groupsQuery = useQuery({
+    queryKey: ['import', 'groups', runtime.source],
+    queryFn: () => runtime.listGroups(),
     staleTime: 30_000
   })
   const companyQuery = useQuery({
@@ -111,6 +119,7 @@ export function ExcelImportPage({
   const companyState = companyQuery.data?.stateCode ?? '27'
   const roundOffMode = companyQuery.data?.roundOffMode ?? 'INVOICE'
   const parties = partiesQuery.data ?? []
+  const sourceGroups = useMemo(() => readGroupSheet(state.file?.sheets ?? []), [state.file])
 
   useEffect(() => {
     stateRef.current = state
@@ -126,7 +135,7 @@ export function ExcelImportPage({
   useEffect(() => {
     if (state.step !== 'review') return
     if (!sheet || !state.selection || state.headerRow === null) return
-    if (!partiesQuery.data || !itemsQuery.data || !companyQuery.data) return
+    if (!partiesQuery.data || !itemsQuery.data || !companyQuery.data || !groupsQuery.data) return
     const plan = buildPlan({
       target: state.target,
       rows: sheet.rows,
@@ -138,7 +147,9 @@ export function ExcelImportPage({
       items: itemsQuery.data,
       partyResolutions: state.partyResolutions,
       companyStateCode: companyState,
-      roundOffMode
+      roundOffMode,
+      sourceGroups,
+      existingGroups: groupsQuery.data
     })
     logger.info('import', 'plan.built', {
       target: state.target,
@@ -148,7 +159,9 @@ export function ExcelImportPage({
       warnings: plan.stats.warnings,
       canImport: plan.canImport,
       newParties: plan.stats.newParties,
-      newItems: plan.stats.newItems
+      newItems: plan.stats.newItems,
+      newGroups: plan.stats.newGroups,
+      reusedGroups: plan.stats.reusedGroups
     })
     dispatch({ type: 'SET_PLAN', plan })
   }, [
@@ -161,9 +174,11 @@ export function ExcelImportPage({
     state.partyResolutions,
     partiesQuery.data,
     itemsQuery.data,
+    groupsQuery.data,
     companyQuery.data,
     companyState,
     roundOffMode,
+    sourceGroups,
     sheet
   ])
 
@@ -186,11 +201,100 @@ export function ExcelImportPage({
       sessionId: current.sessionId,
       target: current.target,
       bills: queued.length,
+      groups: activePlan.stats.newGroups,
       source: runtime.source
     })
     const runStarted = Date.now()
     let postedCount = 0
     let failedCount = 0
+    let assignedLedgers = 0
+
+    /**
+     * Write the group tree before any bill. The plan is already ordered parent
+     * first, and a reused group already has an id, so a child never arrives
+     * before the id of the group it sits under.
+     */
+    async function ensureGroups(plan: ImportPlan, traceId: string): Promise<Map<string, number>> {
+      const ids = groupIds.current
+
+      for (const group of plan.groups) {
+        if (group.status !== 'reuse' || group.existingGroupId === null) continue
+        if (!ids.has(group.key)) {
+          ids.set(group.key, group.existingGroupId)
+          setCreatedCounts((current) => ({ ...current, reusedGroups: current.reusedGroups + 1 }))
+        }
+        dispatch({
+          type: 'GROUP_PROGRESS',
+          key: group.key,
+          patch: { status: 'reused', groupId: group.existingGroupId }
+        })
+      }
+
+      for (const group of plan.groups) {
+        if (group.status !== 'create' || ids.has(group.key)) continue
+        const parentId = group.parentKey ? (ids.get(group.parentKey) ?? null) : null
+        if (group.parentKey && parentId === null) {
+          logger.error('import', 'group.parent.missing', { key: group.key }, traceId, {
+            message: 'Its parent group was not created.'
+          })
+          dispatch({
+            type: 'GROUP_PROGRESS',
+            key: group.key,
+            patch: { status: 'failed', error: 'Its parent group was not created.' }
+          })
+          continue
+        }
+        dispatch({ type: 'GROUP_PROGRESS', key: group.key, patch: { status: 'creating' } })
+        try {
+          const created = await withTimeout(
+            runtime.createGroup({
+              name: group.name,
+              parentId,
+              ...(parentId === null ? { nature: group.nature } : {})
+            }),
+            'Create account group',
+            traceId
+          )
+          ids.set(group.key, created.id)
+          setCreatedCounts((current) => ({ ...current, groups: current.groups + 1 }))
+          dispatch({
+            type: 'GROUP_PROGRESS',
+            key: group.key,
+            patch: { status: 'created', groupId: created.id }
+          })
+        } catch (error) {
+          const message = errorMessage(error)
+          // A retried import meets the group it created on the first attempt.
+          // Reuse it by name instead of failing the branch.
+          if (/already exists/i.test(message)) {
+            const match = await runtime
+              .listGroups()
+              .then((current) => current.find((row) => groupKey(row.name) === group.key))
+              .catch(() => undefined)
+            if (match) {
+              ids.set(group.key, match.id)
+              setCreatedCounts((count) => ({ ...count, reusedGroups: count.reusedGroups + 1 }))
+              dispatch({
+                type: 'GROUP_PROGRESS',
+                key: group.key,
+                patch: { status: 'reused', groupId: match.id }
+              })
+              continue
+            }
+          }
+          logger.error('import', 'group.create.fail', { key: group.key }, traceId, {
+            message
+          })
+          dispatch({
+            type: 'GROUP_PROGRESS',
+            key: group.key,
+            patch: { status: 'failed', error: message }
+          })
+        }
+      }
+
+      return ids
+    }
 
     async function ensureParty(
       bill: ImportBill,
@@ -292,6 +396,7 @@ export function ExcelImportPage({
 
     async function run(): Promise<void> {
       try {
+        const ids = await ensureGroups(activePlan, runTrace)
         for (const runBill of queued) {
           dispatch({ type: 'BILL_PROGRESS', key: runBill.key, patch: { status: 'posting' } })
           const bill = activePlan.bills.find((row) => row.key === runBill.key)
@@ -318,6 +423,16 @@ export function ExcelImportPage({
             },
             runTrace
           )
+          const ledgerGroupId = bill.groupKey ? (ids.get(bill.groupKey) ?? null) : null
+          if (bill.groupKey && ledgerGroupId !== null) assignedLedgers += 1
+          if (bill.groupName) {
+            logger.info(
+              'import',
+              'bill.group',
+              { billKey: runBill.key, groupName: bill.groupName, groupId: ledgerGroupId },
+              runTrace
+            )
+          }
           try {
             const partyId = await ensureParty(bill, current.target, runTrace)
             const itemIds = await ensureItems(bill, current.target, runTrace)
@@ -335,11 +450,7 @@ export function ExcelImportPage({
               runTrace
             )
             const started = Date.now()
-            const result = await withTimeout(
-              runtime.postVoucher(input),
-              'Post voucher',
-              runTrace
-            )
+            const result = await withTimeout(runtime.postVoucher(input), 'Post voucher', runTrace)
             postedCount += 1
             logger.info(
               'import',
@@ -360,13 +471,9 @@ export function ExcelImportPage({
           } catch (error) {
             failedCount += 1
             const code = (error as Error & { code?: string }).code
-            logger.error(
-              'import',
-              'bill.fail',
-              { billKey: runBill.key, code },
-              runTrace,
-              { message: errorMessage(error) }
-            )
+            logger.error('import', 'bill.fail', { billKey: runBill.key, code }, runTrace, {
+              message: errorMessage(error)
+            })
             dispatch({
               type: 'BILL_PROGRESS',
               key: runBill.key,
@@ -377,15 +484,22 @@ export function ExcelImportPage({
 
         void queryClient.invalidateQueries({ queryKey: ['import', 'parties', runtime.source] })
         void queryClient.invalidateQueries({ queryKey: ['import', 'items', runtime.source] })
+        void queryClient.invalidateQueries({ queryKey: ['import', 'groups', runtime.source] })
         if (runtime.source === 'app') {
           void queryClient.invalidateQueries({ queryKey: ['vouchers'] })
           void queryClient.invalidateQueries({ queryKey: ['parties'] })
           void queryClient.invalidateQueries({ queryKey: ['items'] })
+          void queryClient.invalidateQueries({ queryKey: ['accounts'] })
         }
         logger.info(
           'import',
           'run.finish',
-          { posted: postedCount, failed: failedCount, durationMs: Date.now() - runStarted },
+          {
+            posted: postedCount,
+            failed: failedCount,
+            assignedLedgers,
+            durationMs: Date.now() - runStarted
+          },
           runTrace
         )
         dispatch({ type: 'FINISHED' })
@@ -482,16 +596,18 @@ export function ExcelImportPage({
   function reset(): void {
     createdParties.current.clear()
     createdItems.current.clear()
+    groupIds.current.clear()
     runningRef.current = false
     dispatch({ type: 'RESET' })
     setRunNonce(0)
-    setCreatedCounts({ parties: 0, items: 0 })
+    setCreatedCounts({ parties: 0, items: 0, groups: 0, reusedGroups: 0 })
   }
 
   const reason = nextBlockedReason(state)
   const showFooter = state.step !== 'done' && (state.step !== 'file' || state.file !== null)
   const plan: ImportPlan | null = state.plan
-  const loadFailed = partiesQuery.isError || itemsQuery.isError || companyQuery.isError
+  const loadFailed =
+    partiesQuery.isError || itemsQuery.isError || companyQuery.isError || groupsQuery.isError
 
   return (
     <div className="mx-auto flex w-full max-w-[1500px] flex-col gap-4 p-6 pb-24">
@@ -588,6 +704,7 @@ export function ExcelImportPage({
                 onRetryLoad={() => {
                   void partiesQuery.refetch()
                   void itemsQuery.refetch()
+                  void groupsQuery.refetch()
                   void companyQuery.refetch()
                 }}
               />
@@ -596,10 +713,10 @@ export function ExcelImportPage({
                 {loadFailed ? (
                   <div className="flex flex-col items-start gap-2">
                     <p className="text-[0.9375rem] font-medium text-destructive">
-                      Could not load your company, parties and items.
+                      Could not load your company, parties, groups and items.
                     </p>
                     <p className="text-[0.8125rem] text-muted-foreground">
-                      The check needs them to match names and decide the tax.
+                      The check needs them to match names, place groups and decide the tax.
                     </p>
                     <Button
                       type="button"
@@ -608,6 +725,7 @@ export function ExcelImportPage({
                       onClick={() => {
                         void partiesQuery.refetch()
                         void itemsQuery.refetch()
+                        void groupsQuery.refetch()
                         void companyQuery.refetch()
                       }}
                     >
@@ -637,6 +755,8 @@ export function ExcelImportPage({
               linkVouchers={runtime.source === 'app'}
               createdParties={createdCounts.parties}
               createdItems={createdCounts.items}
+              createdGroups={createdCounts.groups}
+              reusedGroups={createdCounts.reusedGroups}
               onRetry={retry}
               onReset={reset}
               onViewList={() => navigate(state.target === 'PURCHASE' ? '/purchases' : '/sales')}
@@ -649,6 +769,8 @@ export function ExcelImportPage({
           plan={plan}
           createdParties={createdCounts.parties}
           createdItems={createdCounts.items}
+          createdGroups={createdCounts.groups}
+          reusedGroups={createdCounts.reusedGroups}
         />
       </div>
 

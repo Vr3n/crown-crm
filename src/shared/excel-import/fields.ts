@@ -78,6 +78,15 @@ const BILL_FIELDS: Record<ImportTarget, FieldDef[]> = {
       example: '27AABCS1234C1Z5'
     },
     {
+      key: 'partyGroup',
+      label: 'Account group',
+      group: 'bill',
+      required: false,
+      help: 'The group this party sits under in Tally, such as Sundry Creditors. The importer creates the group tree before it writes the bills.',
+      aliases: ['group', 'account group', 'ledger group', 'group name', 'parent group', 'under'],
+      example: 'Sundry Creditors'
+    },
+    {
       key: 'dueDate',
       label: 'Due date',
       group: 'bill',
@@ -161,6 +170,15 @@ const BILL_FIELDS: Record<ImportTarget, FieldDef[]> = {
       help: 'Used to match the customer and to decide CGST + SGST versus IGST.',
       aliases: ['gstin', 'customer gstin', 'buyer gstin', 'gst no', 'gst number', 'gstin no'],
       example: '27AAACP5678D1Z2'
+    },
+    {
+      key: 'partyGroup',
+      label: 'Account group',
+      group: 'bill',
+      required: false,
+      help: 'The group this party sits under in Tally, such as Sundry Debtors. The importer creates the group tree before it writes the invoices.',
+      aliases: ['group', 'account group', 'ledger group', 'group name', 'parent group', 'under'],
+      example: 'Sundry Debtors'
     },
     {
       key: 'dueDate',

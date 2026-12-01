@@ -33,7 +33,8 @@ const PRIORITY: FieldKey[] = [
   'partyGstin',
   'dueDate',
   'placeOfSupply',
-  'narration'
+  'narration',
+  'partyGroup'
 ]
 
 /**

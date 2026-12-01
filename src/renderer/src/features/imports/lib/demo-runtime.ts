@@ -1,4 +1,6 @@
 import type {
+  AccountGroupRow,
+  CreateAccountGroupInput,
   CreateItemInput,
   CreatePartyInput,
   ItemRow,
@@ -8,6 +10,30 @@ import type { PostVoucherInput } from '@shared/contracts/vouchers'
 import type { ImportRuntime } from './runtime'
 
 const UOM_NOS = 1
+
+/** Mirrors `MAX_ACCOUNT_GROUP_DEPTH` in the Rust repository. */
+const MAX_GROUP_DEPTH = 6
+
+function group(
+  id: number,
+  name: string,
+  parentId: number | null,
+  nature: AccountGroupRow['nature'],
+  depth: number
+): AccountGroupRow {
+  return {
+    id,
+    name,
+    parentId,
+    nature,
+    sortOrder: id,
+    isSystem: parentId === null,
+    isActive: true,
+    depth,
+    accountCount: 0,
+    childCount: 0
+  }
+}
 
 function party(
   id: number,
@@ -117,8 +143,20 @@ export function createDemoRuntime(): ImportRuntime {
 
   let nextPartyId = 10
   let nextItemId = 200
+  let nextGroupId = 3
   let nextVoucherId = 1
   const counters = { PURCHASE: 0, SALES: 0 }
+  const groups: AccountGroupRow[] = [
+    group(1, 'Current Assets', null, 'ASSET', 0),
+    group(2, 'Current Liabilities', null, 'LIABILITY', 0)
+  ]
+
+  function withCounts(row: AccountGroupRow): AccountGroupRow {
+    return {
+      ...row,
+      childCount: groups.filter((child) => child.parentId === row.id).length
+    }
+  }
 
   return {
     source: 'demo',
@@ -130,6 +168,35 @@ export function createDemoRuntime(): ImportRuntime {
     },
     async listItems() {
       return items.map((row) => ({ ...row }))
+    },
+    async listGroups() {
+      return groups.map((row) => withCounts(row))
+    },
+    async createGroup(input: CreateAccountGroupInput) {
+      await wait(40)
+      const name = input.name.trim()
+      if (groups.some((row) => row.name === name)) {
+        throw new Error(`"${name}" already exists in this company`)
+      }
+      const parent =
+        input.parentId === null || input.parentId === undefined
+          ? null
+          : (groups.find((row) => row.id === input.parentId) ?? null)
+      if (input.parentId !== null && input.parentId !== undefined && !parent) {
+        throw new Error('Parent group was not found')
+      }
+      const nature = parent ? parent.nature : input.nature
+      if (!nature) throw new Error('Choose a nature for a primary group')
+      const depth = parent ? parent.depth + 1 : 0
+      if (depth > MAX_GROUP_DEPTH) {
+        throw new Error(`Groups can be nested ${MAX_GROUP_DEPTH} levels deep`)
+      }
+      const siblings = groups.filter((row) => row.parentId === (parent?.id ?? null))
+      const created = group(nextGroupId++, name, parent?.id ?? null, nature, depth)
+      created.isSystem = false
+      created.sortOrder = siblings.length + 1
+      groups.push(created)
+      return withCounts(created)
     },
     async createParty(input: CreatePartyInput) {
       await wait(120)
