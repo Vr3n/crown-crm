@@ -42,6 +42,10 @@ import type {
   PartyRow,
   RetireTaxRateInput,
   ReviseTaxRateInput,
+  StockGroupRow,
+  StockGroupUsage,
+  CreateStockGroupInput,
+  UpdateStockGroupInput,
   TaxRateListInput,
   TaxRateRow,
   UnitListInput,
@@ -180,6 +184,17 @@ const api = {
     create: (input: CreateItemInput): Promise<ItemRow> => call(IPC_CHANNELS.ITEMS_CREATE, input),
     update: (input: UpdateItemInput): Promise<ItemRow> => call(IPC_CHANNELS.ITEMS_UPDATE, input),
     deactivate: (id: number): Promise<void> => call(IPC_CHANNELS.ITEMS_DEACTIVATE, { id })
+  },
+
+  stockGroups: {
+    list: (): Promise<StockGroupRow[]> => call(IPC_CHANNELS.STOCK_GROUPS_LIST),
+    create: (input: CreateStockGroupInput): Promise<StockGroupRow> =>
+      call(IPC_CHANNELS.STOCK_GROUPS_CREATE, input),
+    update: (input: UpdateStockGroupInput): Promise<StockGroupRow> =>
+      call(IPC_CHANNELS.STOCK_GROUPS_UPDATE, input),
+    delete: (id: number): Promise<void> => call(IPC_CHANNELS.STOCK_GROUPS_DELETE, { id }),
+    usage: (id: number): Promise<StockGroupUsage> =>
+      call(IPC_CHANNELS.STOCK_GROUPS_USAGE, { id })
   },
 
   accounts: {

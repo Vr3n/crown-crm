@@ -32,6 +32,12 @@ pub fn dispatch(ctx: &mut Ctx<'_>, channel: &str, args: &[Value]) -> Option<AppR
         "items:update" => Some(update_item(ctx, arg(args, 0))),
         "items:deactivate" => Some(deactivate_item(ctx, arg(args, 0))),
 
+        "stockGroups:list" => Some(list_stock_groups(ctx)),
+        "stockGroups:create" => Some(create_stock_group(ctx, arg(args, 0))),
+        "stockGroups:update" => Some(update_stock_group(ctx, arg(args, 0))),
+        "stockGroups:delete" => Some(delete_stock_group(ctx, arg(args, 0))),
+        "stockGroups:usage" => Some(get_stock_group_usage(ctx, arg(args, 0))),
+
         "accounts:list" => Some(list_accounts(ctx, arg(args, 0))),
         "accounts:groups" => Some(list_account_groups(ctx)),
         "accounts:groupCreate" => Some(create_account_group(ctx, arg(args, 0))),
@@ -426,6 +432,7 @@ fn create_item(ctx: &mut Ctx<'_>, input: &Value) -> AppResult<Value> {
         sku: optional_text(input, "sku", "SKU", 60)?,
         hsn_sac: optional_text(input, "hsnSac", "HSN/SAC", 20)?,
         uom_id: optional_positive_int(input, "uomId")?,
+        stock_group_id: optional_positive_int(input, "stockGroupId")?,
         gst_rate_bps: int_or(input, "gstRateBps", 0, 0, 5000)?,
         cess_rate_bps: int_or(input, "cessRateBps", 0, 0, 5000)?,
         is_service: opt_bool(input, "isService").unwrap_or(false),
@@ -441,6 +448,11 @@ fn create_item(ctx: &mut Ctx<'_>, input: &Value) -> AppResult<Value> {
     };
 
     let item = ctx.with_tx(|ctx| {
+        if let Some(group_id) = new.stock_group_id {
+            if repo::find_stock_group(ctx.db(), company_id, group_id)?.is_none() {
+                return Err(AppError::validation("Stock group was not found"));
+            }
+        }
         let id = repo::insert_item(ctx.db(), company_id, &new)?;
         repo::find_item(ctx.db(), company_id, id)?
             .ok_or_else(|| AppError::internal("Item could not be created"))
@@ -465,6 +477,14 @@ fn update_item(ctx: &mut Ctx<'_>, input: &Value) -> AppResult<Value> {
                 None => None,
             },
         },
+        stock_group_id: match input.get("stockGroupId") {
+            None => None,
+            Some(Value::Null) => Some(None),
+            Some(_) => match optional_positive_int(input, "stockGroupId")? {
+                Some(group_id) => Some(Some(group_id)),
+                None => None,
+            },
+        },
         gst_rate_bps: optional_int_range(input, "gstRateBps", 0, 5000)?,
         cess_rate_bps: optional_int_range(input, "cessRateBps", 0, 5000)?,
         is_service: opt_bool(input, "isService"),
@@ -482,6 +502,11 @@ fn update_item(ctx: &mut Ctx<'_>, input: &Value) -> AppResult<Value> {
     }
 
     let item = ctx.with_tx(|ctx| {
+        if let Some(Some(group_id)) = patch.stock_group_id {
+            if repo::find_stock_group(ctx.db(), company_id, group_id)?.is_none() {
+                return Err(AppError::validation("Stock group was not found"));
+            }
+        }
         repo::update_item(ctx.db(), company_id, id, &patch)?
             .ok_or_else(|| AppError::not_found("Item not found"))
     })?;
@@ -495,6 +520,120 @@ fn deactivate_item(ctx: &mut Ctx<'_>, input: &Value) -> AppResult<Value> {
     let id = id_arg(input)?;
     ctx.with_tx(|ctx| repo::set_item_active(ctx.db(), company_id, id, false))?;
     Ok(json!(null))
+}
+
+/* -------------------------------------------------------------------------- */
+/* Stock groups                                                                */
+/* -------------------------------------------------------------------------- */
+
+fn list_stock_groups(ctx: &mut Ctx<'_>) -> AppResult<Value> {
+    ctx.require_permission(perm::COMPANY_VIEW)?;
+    let company_id = ctx.company_id()?;
+    let groups = repo::list_stock_groups(ctx.db(), company_id)?;
+    Ok(json!(groups.iter().map(repo::StockGroup::to_json).collect::<Vec<_>>()))
+}
+
+fn create_stock_group(ctx: &mut Ctx<'_>, input: &Value) -> AppResult<Value> {
+    ctx.require_permission(perm::SETTINGS_MANAGE)?;
+    let company_id = ctx.company_id()?;
+    let user_id = ctx.user_id()?;
+
+    let name = required_text(input, "name", "Stock group name", 160)?;
+    let parent_id = optional_positive_int(input, "parentId")?;
+
+    let group = ctx.with_tx(|ctx| {
+        let id = repo::insert_stock_group(ctx.db(), company_id, &name, parent_id)?;
+        let after = repo::find_stock_group(ctx.db(), company_id, id)?
+            .ok_or_else(|| AppError::internal("Stock group could not be created"))?;
+        let after_json = after.to_json();
+        audit::record(
+            ctx.db(),
+            company_id,
+            "stock_group",
+            id,
+            "CREATE",
+            None,
+            Some(&after_json),
+            Some(user_id),
+        )?;
+        Ok(after)
+    })?;
+
+    Ok(group.to_json())
+}
+
+fn update_stock_group(ctx: &mut Ctx<'_>, input: &Value) -> AppResult<Value> {
+    ctx.require_permission(perm::SETTINGS_MANAGE)?;
+    let company_id = ctx.company_id()?;
+    let user_id = ctx.user_id()?;
+    let id = id_arg(input)?;
+
+    let name = match input.get("name") {
+        None => None,
+        Some(Value::Null) => {
+            return Err(AppError::validation("Stock group name is required"));
+        }
+        Some(_) => Some(required_text(input, "name", "Stock group name", 160)?),
+    };
+    let parent_id = parent_patch(input)?;
+    let is_active = optional_flag(input, "isActive")?;
+
+    let group = ctx.with_tx(|ctx| {
+        let before = repo::find_stock_group(ctx.db(), company_id, id)?
+            .ok_or_else(|| AppError::not_found("Stock group was not found"))?;
+        let before_json = before.to_json();
+        let patch = repo::StockGroupPatch { name, parent_id, is_active };
+        let after = repo::update_stock_group(ctx.db(), company_id, id, &patch)?;
+        let after_json = after.to_json();
+        audit::record(
+            ctx.db(),
+            company_id,
+            "stock_group",
+            id,
+            "UPDATE",
+            Some(&before_json),
+            Some(&after_json),
+            Some(user_id),
+        )?;
+        Ok(after)
+    })?;
+
+    Ok(group.to_json())
+}
+
+fn delete_stock_group(ctx: &mut Ctx<'_>, input: &Value) -> AppResult<Value> {
+    ctx.require_permission(perm::SETTINGS_MANAGE)?;
+    let company_id = ctx.company_id()?;
+    let user_id = ctx.user_id()?;
+    let id = id_arg(input)?;
+
+    ctx.with_tx(|ctx| {
+        let before = repo::find_stock_group(ctx.db(), company_id, id)?
+            .ok_or_else(|| AppError::not_found("Stock group was not found"))?;
+        let before_json = before.to_json();
+        repo::delete_stock_group(ctx.db(), company_id, id)?;
+        audit::record(
+            ctx.db(),
+            company_id,
+            "stock_group",
+            id,
+            "DELETE",
+            Some(&before_json),
+            None,
+            Some(user_id),
+        )?;
+        Ok(())
+    })?;
+
+    Ok(json!(null))
+}
+
+fn get_stock_group_usage(ctx: &mut Ctx<'_>, input: &Value) -> AppResult<Value> {
+    ctx.require_permission(perm::COMPANY_VIEW)?;
+    let company_id = ctx.company_id()?;
+    let id = id_arg(input)?;
+    let usage = repo::stock_group_usage(ctx.db(), company_id, id)?;
+    Ok(usage.to_json())
 }
 
 /* -------------------------------------------------------------------------- */
@@ -531,7 +670,7 @@ fn account_group_nature(input: &Value) -> AppResult<Option<String>> {
     Ok(nature)
 }
 
-fn account_group_parent_patch(input: &Value) -> AppResult<Option<Option<i64>>> {
+fn parent_patch(input: &Value) -> AppResult<Option<Option<i64>>> {
     match input.get("parentId") {
         None => Ok(None),
         Some(Value::Null) => Ok(Some(None)),
@@ -607,7 +746,7 @@ fn update_account_group(ctx: &mut Ctx<'_>, input: &Value) -> AppResult<Value> {
         }
         Some(_) => Some(required_text(input, "name", "Account group name", 160)?),
     };
-    let parent_id = account_group_parent_patch(input)?;
+    let parent_id = parent_patch(input)?;
     let sort_order = account_group_sort_order(input)?;
     let is_active = optional_flag(input, "isActive")?;
 

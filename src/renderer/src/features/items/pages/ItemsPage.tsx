@@ -99,6 +99,8 @@ interface ItemForm {
   sku: string
   hsnSac: string
   uomId: string
+  /** Stock group id as a select value. "0" means the item has no group. */
+  stockGroupId: string
   /** Percent as typed, e.g. "18" or "18.5". Stored as basis points on save. */
   gstRate: string
   /** Percent as typed. Zero when the item carries no cess. */
@@ -114,7 +116,7 @@ interface ItemForm {
 
 type ItemTextKey = Exclude<
   keyof ItemForm,
-  'isService' | 'uomId' | 'salePriceIncludesTax'
+  'isService' | 'uomId' | 'stockGroupId' | 'salePriceIncludesTax'
 >
 
 const blankForm = (): ItemForm => ({
@@ -122,6 +124,7 @@ const blankForm = (): ItemForm => ({
   sku: '',
   hsnSac: '',
   uomId: '0',
+  stockGroupId: '0',
   gstRate: '0',
   cessRate: '0',
   salePrice: '0',
@@ -138,6 +141,7 @@ const toForm = (item: ItemRow): ItemForm => ({
   sku: item.sku ?? '',
   hsnSac: item.hsnSac ?? '',
   uomId: String(item.uomId ?? 0),
+  stockGroupId: String(item.stockGroupId ?? 0),
   gstRate: rateText(item.gstRateBps),
   cessRate: rateText(item.cessRateBps),
   salePrice: minorToMajor(item.salePriceMinor, 'INR'),
@@ -234,6 +238,7 @@ const itemFormSchema = z.object({
   sku: z.string(),
   hsnSac: z.string(),
   uomId: z.string(),
+  stockGroupId: z.string(),
   gstRate: ratePercentSchema,
   cessRate: ratePercentSchema,
   salePrice: z.string().refine((value) => toMinor(value) >= 0, 'Cannot be negative'),
@@ -328,6 +333,11 @@ const TEXT_FIELDS: Record<
     help: FIELD_HELP.item.reorderLevel,
     hint: (editing) => (editing ? 'Leave blank to keep the current level.' : undefined)
   }
+}
+
+const STOCK_GROUP_HELP: FieldHelpContent = {
+  summary: 'The group this item belongs to in stock reports.',
+  points: ['Optional. Leave it as No group when the item needs no sorting.']
 }
 
 export function ItemsPage(): React.JSX.Element {
@@ -639,6 +649,7 @@ export function ItemsPage(): React.JSX.Element {
                   'Name',
                   'HSN',
                   'Unit',
+                  'Stock group',
                   'GST',
                   'Stock',
                   'Cover',
@@ -664,7 +675,7 @@ export function ItemsPage(): React.JSX.Element {
               {list.isPending ? (
                 <tr>
                   <td
-                    colSpan={11}
+                    colSpan={12}
                     className="px-3 py-8 text-center text-[0.875rem] text-muted-foreground"
                   >
                     Loading items...
@@ -707,6 +718,9 @@ export function ItemsPage(): React.JSX.Element {
                       </td>
                       <td className={`${TD} text-[0.875rem] text-muted-foreground`}>
                         {item.uom ?? '--'}
+                      </td>
+                      <td className={`${TD} text-[0.875rem] text-muted-foreground`}>
+                        {item.stockGroup ?? ''}
                       </td>
                       <td className={`${TD} text-right font-mono text-[0.875rem] tabular-nums`}>
                         {formatRate(item.gstRateBps)}
@@ -847,6 +861,12 @@ export function ItemDialog({
   const queryClient = useQueryClient()
   const editing = item !== null
 
+  // Same key the Stock Groups page uses, so one invalidation refreshes both.
+  const stockGroups = useQuery({
+    queryKey: ['stockGroups'],
+    queryFn: () => window.api.stockGroups.list()
+  })
+
   const save = useMutation({
     mutationFn: (input: ItemSave) =>
       input.id
@@ -877,6 +897,7 @@ export function ItemDialog({
         sku: value.sku.trim() || null,
         hsnSac: value.hsnSac.trim() || null,
         uomId: Number(value.uomId) || null,
+        stockGroupId: Number(value.stockGroupId) || null,
         gstRateBps: toBps(value.gstRate),
         cessRateBps: toBps(value.cessRate),
         isService: value.isService,
@@ -903,6 +924,16 @@ export function ItemDialog({
   })
 
   const values = useStore(form.store, (state) => state.values)
+  // Inactive groups stay hidden, except the one this item already holds so an
+  // edit never silently drops it.
+  const stockGroupOptions = (stockGroups.data ?? []).filter(
+    (group) => group.isActive || String(group.id) === values.stockGroupId
+  )
+  // Radix only learns option text when the list opens, so the trigger needs the
+  // current name passed in to show it before the first open.
+  const stockGroupLabel =
+    stockGroupOptions.find((group) => String(group.id) === values.stockGroupId)?.name ??
+    'No group'
   const gstRateBps = toBps(values.gstRate)
   const cessRateBps = toBps(values.cessRate)
   const saleSplit = values.salePriceIncludesTax
@@ -1082,13 +1113,50 @@ export function ItemDialog({
             {textField('gstRate')}
             {textField('cessRate')}
 
+            <form.Field
+              name="stockGroupId"
+              validators={{
+                onBlur: ({ value }) => itemFieldError('stockGroupId', value),
+                onChange: ({ value }) => itemFieldError('stockGroupId', value),
+                onSubmit: ({ value }) => itemFieldError('stockGroupId', value)
+              }}
+            >
+              {(field) => (
+                <Field id="item-stock-group" label="Stock group" help={STOCK_GROUP_HELP}>
+                  <Select
+                    value={field.state.value}
+                    onValueChange={(value) => {
+                      field.handleChange(value)
+                      field.setErrorMap({ onBlur: undefined })
+                      void field.validate('change')
+                    }}
+                  >
+                    <SelectTrigger
+                      id="item-stock-group"
+                      className="w-full"
+                      onBlur={() => {
+                        field.handleBlur()
+                        void field.validate('blur')
+                      }}
+                    >
+                      <SelectValue placeholder="No group">{stockGroupLabel}</SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="0">No group</SelectItem>
+                      {stockGroupOptions.map((group) => (
+                        <SelectItem key={group.id} value={String(group.id)}>
+                          <span style={{ paddingLeft: group.depth * 12 }}>{group.name}</span>
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </Field>
+              )}
+            </form.Field>
+
             <form.Field name="isService">
               {(field) => (
-                <Field
-                  className="sm:col-span-2"
-                  label="Item type"
-                  help={FIELD_HELP.item.service}
-                >
+                <Field label="Item type" help={FIELD_HELP.item.service}>
                   <label
                     htmlFor="isService"
                     className="flex items-center gap-1.5 pt-0.5 text-[0.9375rem]"

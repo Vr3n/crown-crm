@@ -42,6 +42,10 @@ import type {
   PartyRow,
   RetireTaxRateInput,
   ReviseTaxRateInput,
+  StockGroupRow,
+  StockGroupUsage,
+  CreateStockGroupInput,
+  UpdateStockGroupInput,
   TaxRateListInput,
   TaxRateRow,
   UnitListInput,
@@ -107,6 +111,13 @@ declare global {
         create: (input: CreateItemInput) => Promise<ItemRow>
         update: (input: UpdateItemInput) => Promise<ItemRow>
         deactivate: (id: number) => Promise<void>
+      }
+      stockGroups: {
+        list: () => Promise<StockGroupRow[]>
+        create: (input: CreateStockGroupInput) => Promise<StockGroupRow>
+        update: (input: UpdateStockGroupInput) => Promise<StockGroupRow>
+        delete: (id: number) => Promise<void>
+        usage: (id: number) => Promise<StockGroupUsage>
       }
       accounts: {
         list: (includeInactive?: boolean) => Promise<AccountRow[]>

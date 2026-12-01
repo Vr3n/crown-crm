@@ -112,6 +112,12 @@ export const NAV_GROUPS: NavGroup[] = [
         requires: 'company.view'
       },
       {
+        to: '/masters/stock-groups',
+        label: 'Stock Groups',
+        icon: Boxes,
+        requires: 'item.view'
+      },
+      {
         to: '/masters/tax-rates',
         label: 'Tax Rates',
         icon: Percent,

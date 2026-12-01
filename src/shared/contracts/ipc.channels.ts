@@ -36,6 +36,12 @@ export const IPC_CHANNELS = {
   ITEMS_UPDATE: 'items:update',
   ITEMS_DEACTIVATE: 'items:deactivate',
 
+  STOCK_GROUPS_LIST: 'stockGroups:list',
+  STOCK_GROUPS_CREATE: 'stockGroups:create',
+  STOCK_GROUPS_UPDATE: 'stockGroups:update',
+  STOCK_GROUPS_DELETE: 'stockGroups:delete',
+  STOCK_GROUPS_USAGE: 'stockGroups:usage',
+
   ACCOUNTS_LIST: 'accounts:list',
   ACCOUNTS_GROUPS: 'accounts:groups',
   ACCOUNTS_GROUP_CREATE: 'accounts:groupCreate',

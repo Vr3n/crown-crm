@@ -1,9 +1,9 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ItemDialog } from '@/features/items/pages/ItemsPage'
-import type { ItemRow } from '../../src/shared/contracts/masters'
+import type { ItemRow, StockGroupRow } from '../../src/shared/contracts/masters'
 
 const originalApi = window.api
 
@@ -30,6 +30,26 @@ const ITEM: ItemRow = {
   isActive: true
 }
 
+const GROUPS: StockGroupRow[] = [
+  { id: 1, name: 'Grains', parentId: null, isActive: true, depth: 0, itemCount: 3, childCount: 1 },
+  { id: 2, name: 'Rice', parentId: 1, isActive: true, depth: 1, itemCount: 2, childCount: 0 }
+]
+
+function stubApi({
+  update = vi.fn(),
+  create = vi.fn(),
+  groups = GROUPS
+}: {
+  update?: ReturnType<typeof vi.fn>
+  create?: ReturnType<typeof vi.fn>
+  groups?: StockGroupRow[]
+} = {}): void {
+  window.api = {
+    items: { update, create },
+    stockGroups: { list: vi.fn().mockResolvedValue(groups) }
+  } as unknown as typeof window.api
+}
+
 function renderDialog(item: ItemRow | null = ITEM, onSaved = vi.fn()): void {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
@@ -44,6 +64,10 @@ function renderDialog(item: ItemRow | null = ITEM, onSaved = vi.fn()): void {
     </QueryClientProvider>
   )
 }
+
+beforeEach(() => {
+  stubApi()
+})
 
 afterEach(() => {
   window.api = originalApi
@@ -101,9 +125,7 @@ describe('ItemDialog tax and price breakup', () => {
   it('sends both flags and the typed percentages as basis points on save', async () => {
     const user = userEvent.setup()
     const update = vi.fn().mockImplementation((input) => Promise.resolve({ ...ITEM, ...input }))
-    window.api = {
-      items: { update, create: vi.fn() }
-    } as unknown as typeof window.api
+    stubApi({ update })
     renderDialog()
 
     const gst = screen.getByLabelText('GST rate (%)')
@@ -127,9 +149,7 @@ describe('ItemDialog tax and price breakup', () => {
   it('rejects a typed rate above the stored maximum', async () => {
     const user = userEvent.setup()
     const update = vi.fn()
-    window.api = {
-      items: { update, create: vi.fn() }
-    } as unknown as typeof window.api
+    stubApi({ update })
     renderDialog()
 
     const gst = screen.getByLabelText('GST rate (%)')
@@ -148,9 +168,7 @@ describe('ItemDialog tax and price breakup', () => {
   it('loads a legacy rate that is not in any master back into the field', async () => {
     const user = userEvent.setup()
     const update = vi.fn().mockImplementation((input) => Promise.resolve({ ...ITEM, ...input }))
-    window.api = {
-      items: { update, create: vi.fn() }
-    } as unknown as typeof window.api
+    stubApi({ update })
     renderDialog({ ...ITEM, gstRateBps: 1234 })
 
     expect(screen.getByLabelText('GST rate (%)')).toHaveValue('12.34')
@@ -164,9 +182,7 @@ describe('ItemDialog tax and price breakup', () => {
   it('creates an item with blank rates as zero', async () => {
     const user = userEvent.setup()
     const create = vi.fn().mockImplementation((input) => Promise.resolve({ ...ITEM, ...input }))
-    window.api = {
-      items: { update: vi.fn(), create }
-    } as unknown as typeof window.api
+    stubApi({ create })
     renderDialog(null)
 
     await user.type(screen.getByLabelText(/^Name/), 'Freight')
@@ -180,5 +196,63 @@ describe('ItemDialog tax and price breakup', () => {
       gstRateBps: 0,
       cessRateBps: 0
     })
+  })
+})
+
+describe('ItemDialog stock group', () => {
+  it('lists the stock groups returned by the api, with No group first', async () => {
+    const user = userEvent.setup()
+    renderDialog()
+
+    await user.click(screen.getByRole('combobox', { name: 'Stock group' }))
+
+    const options = await screen.findAllByRole('option')
+    expect(options.map((option) => option.textContent)).toEqual(['No group', 'Grains', 'Rice'])
+  })
+
+  it("shows the item's current group before the list opens", async () => {
+    renderDialog({ ...ITEM, stockGroupId: 2, stockGroup: 'Rice' })
+
+    await waitFor(() =>
+      expect(screen.getByRole('combobox', { name: 'Stock group' })).toHaveTextContent('Rice')
+    )
+  })
+
+  it('indents a nested group by its depth', async () => {
+    const user = userEvent.setup()
+    renderDialog()
+
+    await user.click(screen.getByRole('combobox', { name: 'Stock group' }))
+
+    const nested = (await screen.findAllByRole('option')).find(
+      (option) => option.textContent === 'Rice'
+    )
+    expect(nested?.querySelector('[style]')).toHaveStyle({ paddingLeft: '12px' })
+  })
+
+  it('sends the chosen stock group id on save', async () => {
+    const user = userEvent.setup()
+    const update = vi.fn().mockImplementation((input) => Promise.resolve({ ...ITEM, ...input }))
+    stubApi({ update })
+    renderDialog()
+
+    await user.click(screen.getByRole('combobox', { name: 'Stock group' }))
+    await user.click(await screen.findByRole('option', { name: 'Rice' }))
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+
+    await waitFor(() => expect(update).toHaveBeenCalled())
+    expect(update.mock.calls[0][0]).toMatchObject({ stockGroupId: 2 })
+  })
+
+  it('sends null when the item is left without a group', async () => {
+    const user = userEvent.setup()
+    const update = vi.fn().mockImplementation((input) => Promise.resolve({ ...ITEM, ...input }))
+    stubApi({ update })
+    renderDialog()
+
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+
+    await waitFor(() => expect(update).toHaveBeenCalled())
+    expect(update.mock.calls[0][0]).toMatchObject({ stockGroupId: null })
   })
 })

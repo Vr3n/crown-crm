@@ -2,9 +2,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { GroupTree } from '@/features/accounts/components/group-tree'
+import { GroupTree, type GroupTreeProps } from '@/features/accounts/components/group-tree'
 import { GroupDialog } from '@/features/accounts/components/group-dialog'
-import type { AccountGroupRow } from '../../src/shared/contracts/masters'
+import { StockGroupDialog } from '@/features/stock/components/stock-group-dialog'
+import type { AccountGroupRow, StockGroupRow } from '../../src/shared/contracts/masters'
 
 const originalApi = window.api
 
@@ -30,7 +31,25 @@ const GROUPS: AccountGroupRow[] = [
   group({ id: 3, name: 'North Zone', parentId: 2, depth: 2, accountCount: 4 })
 ]
 
-function renderTree(overrides: Partial<React.ComponentProps<typeof GroupTree>> = {}): {
+function stockGroup(overrides: Partial<StockGroupRow>): StockGroupRow {
+  return {
+    id: 101,
+    name: 'Packaged goods',
+    parentId: null,
+    isActive: true,
+    depth: 0,
+    itemCount: 0,
+    childCount: 0,
+    ...overrides
+  }
+}
+
+const STOCK_GROUPS: StockGroupRow[] = [
+  stockGroup({ id: 101, name: 'Packaged goods', childCount: 1, itemCount: 2 }),
+  stockGroup({ id: 102, name: 'Rice', parentId: 101, depth: 1, itemCount: 5 })
+]
+
+function renderTree(overrides: Partial<GroupTreeProps<AccountGroupRow>> = {}): {
   onSelect: ReturnType<typeof vi.fn>
   onNew: ReturnType<typeof vi.fn>
 } {
@@ -38,17 +57,43 @@ function renderTree(overrides: Partial<React.ComponentProps<typeof GroupTree>> =
   const onNew = vi.fn()
   render(
     <GroupTree
-      groups={GROUPS}
+      rows={GROUPS}
+      title="Groups"
+      subtitle="3 groups"
+      ariaLabel="Chart of accounts groups"
       selectedId={null}
       onSelect={onSelect}
       onNew={onNew}
       onEdit={() => undefined}
       onDelete={() => undefined}
       mayManage
+      countNoun="account"
+      countOf={(row) => row.accountCount}
+      meta={(row) => row.nature}
+      readOnly={(row) => row.isSystem}
       {...overrides}
     />
   )
   return { onSelect, onNew }
+}
+
+function renderStockTree(): void {
+  render(
+    <GroupTree
+      rows={STOCK_GROUPS}
+      title="Groups"
+      subtitle="2 stock groups"
+      ariaLabel="Stock groups"
+      selectedId={101}
+      onSelect={() => undefined}
+      onNew={() => undefined}
+      onEdit={() => undefined}
+      onDelete={() => undefined}
+      mayManage
+      countNoun="item"
+      countOf={(row) => row.itemCount}
+    />
+  )
 }
 
 function renderDialog(target: AccountGroupRow | null = null): {
@@ -71,6 +116,30 @@ function renderDialog(target: AccountGroupRow | null = null): {
   return { onSaved }
 }
 
+function renderStockDialog(target: StockGroupRow | null = null): {
+  onSaved: ReturnType<typeof vi.fn>
+} {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const onSaved = vi.fn()
+  render(
+    <QueryClientProvider client={client}>
+      <StockGroupDialog
+        open
+        onOpenChange={() => undefined}
+        groups={STOCK_GROUPS}
+        target={target}
+        defaultParentId={null}
+        onSaved={onSaved}
+      />
+    </QueryClientProvider>
+  )
+  return { onSaved }
+}
+
+function treeRow(name: RegExp | string): HTMLElement {
+  return screen.getByRole('treeitem', { name })
+}
+
 afterEach(() => {
   window.api = originalApi
   vi.restoreAllMocks()
@@ -80,9 +149,9 @@ describe('GroupTree', () => {
   it('shows the hierarchy at the depth the backend returned', () => {
     renderTree()
 
-    expect(screen.getByRole('treeitem', { name: /Assets/ })).toHaveAttribute('aria-level', '1')
-    expect(screen.getByRole('treeitem', { name: /Debtors/ })).toHaveAttribute('aria-level', '2')
-    expect(screen.getByRole('treeitem', { name: /North Zone/ })).toHaveAttribute('aria-level', '3')
+    expect(treeRow(/Assets/)).toHaveAttribute('aria-level', '1')
+    expect(treeRow(/Debtors/)).toHaveAttribute('aria-level', '2')
+    expect(treeRow(/North Zone/)).toHaveAttribute('aria-level', '3')
   })
 
   it('collapses a branch without removing the parent', async () => {
@@ -91,7 +160,7 @@ describe('GroupTree', () => {
 
     await user.click(screen.getByRole('button', { name: 'Collapse Assets' }))
 
-    expect(screen.getByRole('treeitem', { name: /Assets/ })).toBeInTheDocument()
+    expect(treeRow(/Assets/)).toBeInTheDocument()
     expect(screen.queryByRole('treeitem', { name: /Debtors/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('treeitem', { name: /North Zone/ })).not.toBeInTheDocument()
   })
@@ -100,7 +169,7 @@ describe('GroupTree', () => {
     const user = userEvent.setup()
     const { onSelect } = renderTree()
 
-    await user.click(screen.getByRole('treeitem', { name: /Debtors/ }))
+    await user.click(treeRow(/Debtors/))
 
     expect(onSelect).toHaveBeenCalledWith(2)
   })
@@ -118,11 +187,103 @@ describe('GroupTree', () => {
     const onDelete = vi.fn()
     renderTree({
       selectedId: 1,
-      groups: [group({ id: 1, name: 'Assets', isSystem: true })],
+      rows: [group({ id: 1, name: 'Assets', isSystem: true })],
       onDelete
     })
 
     expect(screen.queryByRole('button', { name: 'Delete Assets' })).not.toBeInTheDocument()
+  })
+
+  it('keeps one row tabbable so Tab enters and leaves the tree once', async () => {
+    const user = userEvent.setup()
+    renderTree({ mayManage: false })
+
+    await user.tab()
+
+    expect(treeRow(/Assets/)).toHaveFocus()
+    expect(
+      screen.getAllByRole('treeitem').filter((row) => row.getAttribute('tabindex') === '0')
+    ).toHaveLength(1)
+    expect(treeRow(/Debtors/)).toHaveAttribute('tabindex', '-1')
+  })
+
+  it('moves between visible rows with Up and Down', async () => {
+    const user = userEvent.setup()
+    renderTree()
+    treeRow(/Assets/).focus()
+
+    await user.keyboard('{ArrowDown}')
+    expect(treeRow(/Debtors/)).toHaveFocus()
+
+    await user.keyboard('{ArrowDown}')
+    expect(treeRow(/North Zone/)).toHaveFocus()
+
+    await user.keyboard('{ArrowUp}')
+    expect(treeRow(/Debtors/)).toHaveFocus()
+  })
+
+  it('expands with Right, then enters the first child', async () => {
+    const user = userEvent.setup()
+    renderTree()
+    treeRow(/Assets/).focus()
+    await user.keyboard('{ArrowLeft}')
+    expect(screen.queryByRole('treeitem', { name: /Debtors/ })).not.toBeInTheDocument()
+
+    await user.keyboard('{ArrowRight}')
+
+    expect(treeRow(/Assets/)).toHaveFocus()
+    expect(treeRow(/Debtors/)).toBeInTheDocument()
+
+    await user.keyboard('{ArrowRight}')
+
+    expect(treeRow(/Debtors/)).toHaveFocus()
+  })
+
+  it('collapses with Left, then moves to the parent', async () => {
+    const user = userEvent.setup()
+    renderTree()
+    treeRow(/Debtors/).focus()
+
+    await user.keyboard('{ArrowLeft}')
+
+    expect(treeRow(/Debtors/)).toHaveFocus()
+    expect(screen.queryByRole('treeitem', { name: /North Zone/ })).not.toBeInTheDocument()
+
+    await user.keyboard('{ArrowLeft}')
+
+    expect(treeRow(/Assets/)).toHaveFocus()
+  })
+
+  it('jumps to the first and last visible row with Home and End', async () => {
+    const user = userEvent.setup()
+    renderTree()
+    treeRow(/Debtors/).focus()
+
+    await user.keyboard('{End}')
+    expect(treeRow(/North Zone/)).toHaveFocus()
+
+    await user.keyboard('{Home}')
+    expect(treeRow(/Assets/)).toHaveFocus()
+  })
+
+  it('moves focus to the parent when the focused branch collapses', async () => {
+    const user = userEvent.setup()
+    renderTree()
+    treeRow(/North Zone/).focus()
+
+    await user.click(screen.getByRole('button', { name: 'Collapse Assets' }))
+
+    expect(treeRow(/Assets/)).toHaveFocus()
+  })
+})
+
+describe('GroupTree with stock rows', () => {
+  it('renders item counts through the row slots', () => {
+    renderStockTree()
+
+    expect(treeRow(/Packaged goods/)).toHaveAttribute('aria-level', '1')
+    expect(treeRow(/Rice/)).toHaveAttribute('aria-level', '2')
+    expect(screen.getByText('1 subgroup · 2 items')).toBeInTheDocument()
   })
 })
 
@@ -212,5 +373,84 @@ describe('GroupDialog', () => {
         isActive: true
       })
     )
+  })
+})
+
+describe('StockGroupDialog', () => {
+  it('creates a top-level group without a nature', async () => {
+    const user = userEvent.setup()
+    const create = vi.fn().mockResolvedValue(stockGroup({ id: 103, name: 'Loose grain' }))
+    window.api = { stockGroups: { create } } as unknown as typeof window.api
+    const { onSaved } = renderStockDialog()
+
+    await user.type(screen.getByRole('textbox', { name: /^Name/ }), 'Loose grain')
+    await user.click(screen.getByRole('button', { name: 'Add group' }))
+
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith({ name: 'Loose grain', parentId: null })
+    )
+    expect(onSaved).toHaveBeenCalled()
+  })
+
+  it('creates a child under the chosen parent', async () => {
+    const user = userEvent.setup()
+    const create = vi.fn().mockResolvedValue(stockGroup({ id: 103, name: 'Basmati' }))
+    window.api = { stockGroups: { create } } as unknown as typeof window.api
+    renderStockDialog()
+
+    await user.type(screen.getByRole('textbox', { name: /^Name/ }), 'Basmati')
+    await user.click(screen.getByRole('combobox', { name: 'Parent' }))
+    const option = (await screen.findAllByRole('option')).find((entry) =>
+      entry.textContent?.includes('Rice')
+    )
+    expect(option).toBeTruthy()
+    await user.click(option!)
+    await user.click(screen.getByRole('button', { name: 'Add group' }))
+
+    await waitFor(() => expect(create).toHaveBeenCalledWith({ name: 'Basmati', parentId: 102 }))
+  })
+
+  it('renames, reparents and never offers the group itself as a parent', async () => {
+    const user = userEvent.setup()
+    const update = vi
+      .fn()
+      .mockResolvedValue(stockGroup({ id: 102, name: 'Basmati', parentId: null }))
+    window.api = { stockGroups: { update } } as unknown as typeof window.api
+    renderStockDialog(STOCK_GROUPS[1])
+
+    await user.click(screen.getByRole('combobox', { name: 'Parent' }))
+    const options = await screen.findAllByRole('option')
+    expect(options.some((option) => option.textContent?.includes('Rice'))).toBe(false)
+    const packaged = options.find((option) => option.textContent?.includes('Packaged goods'))
+    const root = options.find((option) => option.textContent?.includes('No parent'))
+    expect(packaged).toBeTruthy()
+    expect(root).toBeTruthy()
+    await user.click(root!)
+
+    const name = await screen.findByRole('textbox', { name: /^Name/ })
+    await user.clear(name)
+    await user.type(name, 'Basmati')
+    await user.click(screen.getByRole('button', { name: 'Save group' }))
+
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith({
+        id: 102,
+        name: 'Basmati',
+        parentId: null,
+        isActive: true
+      })
+    )
+  })
+
+  it('refuses a blank name before calling the API', async () => {
+    const user = userEvent.setup()
+    const create = vi.fn()
+    window.api = { stockGroups: { create } } as unknown as typeof window.api
+    renderStockDialog()
+
+    await user.click(screen.getByRole('button', { name: 'Add group' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Stock group name is required')
+    expect(create).not.toHaveBeenCalled()
   })
 })

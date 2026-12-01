@@ -1212,6 +1212,188 @@ fn account_group_hierarchy_behaves_as_a_tree() {
 }
 
 #[test]
+fn stock_group_hierarchy_and_item_assignment() {
+    let mut app = Harness::new("stock-groups");
+
+    app.call(
+        "identity:setup",
+        json!({
+            "name": "Stock Group Books",
+            "ownerFullName": "Owner",
+            "ownerEmail": "owner@stock-groups.test",
+            "ownerPassword": "correct-horse",
+            "stateCode": "27",
+            "booksBeginDate": "2026-04-01"
+        }),
+    );
+
+    // Given a three-level stock tree.
+    let packaged = app.call("stockGroups:create", json!({ "name": "Test Packaged" }));
+    let packaged_id = packaged["id"].as_i64().expect("packaged id");
+    let rice = app.call(
+        "stockGroups:create",
+        json!({ "name": "Test Rice", "parentId": packaged_id }),
+    );
+    let rice_id = rice["id"].as_i64().expect("rice id");
+    let basmati = app.call(
+        "stockGroups:create",
+        json!({ "name": "Test Basmati", "parentId": rice_id }),
+    );
+    let basmati_id = basmati["id"].as_i64().expect("basmati id");
+
+    // An item can be assigned on create and the list joins the group name.
+    let item = app.call(
+        "items:create",
+        json!({ "name": "Basmati Rice 5kg", "stockGroupId": basmati_id }),
+    );
+    let item_id = item["id"].as_i64().expect("item id");
+    assert_eq!(item["stockGroupId"], json!(basmati_id));
+    assert_eq!(item["stockGroup"], json!("Test Basmati"));
+
+    let items = app.call("items:list", json!({}));
+    let listed = items
+        .as_array()
+        .expect("item list")
+        .iter()
+        .find(|row| row["id"] == json!(item_id))
+        .cloned()
+        .expect("the assigned item");
+    assert_eq!(listed["stockGroup"], json!("Test Basmati"));
+
+    // The tree read reflects depth and counts.
+    let groups = app.call("stockGroups:list", Value::Null);
+    let find = |name: &str| {
+        groups
+            .as_array()
+            .expect("group list")
+            .iter()
+            .find(|row| row["name"] == json!(name))
+            .cloned()
+            .unwrap_or_else(|| panic!("missing stock group {name}"))
+    };
+    assert_eq!(find("Test Packaged")["depth"], json!(0));
+    assert_eq!(find("Test Rice")["depth"], json!(1));
+    assert_eq!(find("Test Basmati")["depth"], json!(2));
+    assert_eq!(find("Test Packaged")["childCount"], json!(1));
+    assert_eq!(find("Test Basmati")["itemCount"], json!(1));
+    assert_eq!(find("Test Rice")["itemCount"], json!(0));
+
+    let usage = app.call("stockGroups:usage", json!({ "id": rice_id }));
+    assert_eq!(usage["items"], json!(0));
+    assert_eq!(usage["children"], json!(1));
+    assert_eq!(usage["subtreeItems"], json!(1));
+
+    // A rename keeps identity.
+    let renamed = app.call(
+        "stockGroups:update",
+        json!({ "id": rice_id, "name": "Test Rice Renamed" }),
+    );
+    assert_eq!(renamed["id"], json!(rice_id));
+    assert_eq!(renamed["name"], json!("Test Rice Renamed"));
+
+    // A cycle is refused before the write.
+    assert_eq!(
+        app.call_err(
+            "stockGroups:update",
+            json!({ "id": packaged_id, "parentId": basmati_id })
+        ),
+        "VALIDATION_ERROR"
+    );
+    assert_eq!(
+        app.call_err(
+            "stockGroups:update",
+            json!({ "id": packaged_id, "parentId": packaged_id })
+        ),
+        "VALIDATION_ERROR"
+    );
+
+    // A group holding items or subgroups cannot be deleted.
+    assert_eq!(
+        app.call_err("stockGroups:delete", json!({ "id": basmati_id })),
+        "VALIDATION_ERROR"
+    );
+    assert_eq!(
+        app.call_err("stockGroups:delete", json!({ "id": packaged_id })),
+        "VALIDATION_ERROR"
+    );
+
+    // An item can move to another group, and clearing it is a patch.
+    let moved = app.call(
+        "items:update",
+        json!({ "id": item_id, "stockGroupId": packaged_id }),
+    );
+    assert_eq!(moved["stockGroup"], json!("Test Packaged"));
+    assert_eq!(
+        app.call("stockGroups:usage", json!({ "id": basmati_id }))["items"],
+        json!(0)
+    );
+    let cleared = app.call("items:update", json!({ "id": item_id, "stockGroupId": null }));
+    assert_eq!(cleared["stockGroupId"], json!(null));
+    assert_eq!(cleared["stockGroup"], json!(null));
+
+    // An assignment to a group that does not exist is refused.
+    assert_eq!(
+        app.call_err(
+            "items:update",
+            json!({ "id": item_id, "stockGroupId": 999_999 })
+        ),
+        "VALIDATION_ERROR"
+    );
+
+    // A group can be deactivated without deleting it.
+    let inactive = app.call(
+        "stockGroups:update",
+        json!({ "id": basmati_id, "isActive": false }),
+    );
+    assert_eq!(inactive["isActive"], json!(false));
+
+    // An empty leaf can be deleted once its items have moved away.
+    app.call("stockGroups:delete", json!({ "id": basmati_id }));
+    let groups = app.call("stockGroups:list", Value::Null);
+    assert!(
+        groups
+            .as_array()
+            .expect("group list")
+            .iter()
+            .all(|row| row["id"] != json!(basmati_id)),
+        "deleted group is gone"
+    );
+
+    // Depth is capped at six, so the seventh level is refused.
+    let deep_root = app.call("stockGroups:create", json!({ "name": "Test Deep Root" }));
+    let mut parent_id = deep_root["id"].as_i64().expect("deep root id");
+    for depth in 1..=6 {
+        let created = app.call(
+            "stockGroups:create",
+            json!({ "name": format!("Test Deep {depth}"), "parentId": parent_id }),
+        );
+        parent_id = created["id"].as_i64().expect("deep id");
+    }
+    assert_eq!(
+        app.call_err(
+            "stockGroups:create",
+            json!({ "name": "Test Deep 7", "parentId": parent_id })
+        ),
+        "VALIDATION_ERROR"
+    );
+
+    // Moving a subtree that would cross the cap is refused too.
+    assert_eq!(
+        app.call_err(
+            "stockGroups:update",
+            json!({ "id": packaged_id, "parentId": parent_id })
+        ),
+        "VALIDATION_ERROR"
+    );
+
+    // Duplicate names are refused.
+    assert_eq!(
+        app.call_err("stockGroups:create", json!({ "name": "Test Rice Renamed" })),
+        "VALIDATION_ERROR"
+    );
+}
+
+#[test]
 fn persisted_login_is_restored_after_restart() {
     let root = std::env::temp_dir().join(format!("crown-books-it-remember-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);

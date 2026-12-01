@@ -293,7 +293,10 @@ export function AccountsPage(): React.JSX.Element {
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[300px_minmax(0,1fr)]">
         <GroupTree
-          groups={groups.data ?? []}
+          rows={groups.data ?? []}
+          title="Groups"
+          subtitle={`${groups.data?.length ?? 0} groups · ${(groups.data ?? []).filter((entry) => entry.isSystem).length} primary`}
+          ariaLabel="Chart of accounts groups"
           selectedId={selectedGroupId}
           onSelect={selectGroup}
           onNew={(parentId) => {
@@ -307,6 +310,10 @@ export function AccountsPage(): React.JSX.Element {
           }}
           onDelete={(entry) => setGroupDeleteTarget(entry)}
           mayManage={mayManage}
+          countNoun="account"
+          countOf={(entry) => entry.accountCount}
+          meta={(entry) => entry.nature}
+          readOnly={(entry) => entry.isSystem}
         />
 
         <div className="flex min-w-0 flex-col gap-4">

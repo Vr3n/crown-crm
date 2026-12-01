@@ -89,6 +89,7 @@ export const createItemInputSchema = z.object({
   sku: z.string().max(60).optional().nullable(),
   hsnSac: z.string().max(20).optional().nullable(),
   uomId: z.number().int().positive().optional().nullable(),
+  stockGroupId: z.number().int().positive().optional().nullable(),
   gstRateBps: z.number().int().min(0).max(5000).default(0),
   cessRateBps: z.number().int().min(0).max(5000).default(0),
   isService: z.boolean().default(false),
@@ -163,6 +164,36 @@ export interface AccountGroupUsage {
   accounts: number
   children: number
   subtreeAccounts: number
+}
+
+export interface StockGroupRow {
+  id: number
+  name: string
+  parentId: number | null
+  isActive: boolean
+  depth: number
+  itemCount: number
+  childCount: number
+}
+
+export const createStockGroupInputSchema = z.object({
+  name: z.string().trim().min(1, 'Stock group name is required').max(160),
+  parentId: z.number().int().positive().nullable().optional()
+})
+export type CreateStockGroupInput = z.infer<typeof createStockGroupInputSchema>
+
+export const updateStockGroupInputSchema = z.object({
+  id: z.number().int().positive(),
+  name: z.string().trim().min(1).max(160).optional(),
+  parentId: z.number().int().positive().nullable().optional(),
+  isActive: z.boolean().optional()
+})
+export type UpdateStockGroupInput = z.infer<typeof updateStockGroupInputSchema>
+
+export interface StockGroupUsage {
+  items: number
+  children: number
+  subtreeItems: number
 }
 
 export const listAccountsInputSchema = z.object({

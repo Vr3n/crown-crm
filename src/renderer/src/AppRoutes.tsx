@@ -33,6 +33,7 @@ import { PartyDetailPage } from '@/features/parties/pages/PartyDetailPage'
 import { ItemsPage } from '@/features/items/pages/ItemsPage'
 import { ItemDetailPage } from '@/features/items/pages/ItemDetailPage'
 import { AccountsPage } from '@/features/accounts/pages/AccountsPage'
+import { StockGroupsPage } from '@/features/stock/pages/StockGroupsPage'
 import { CompanyPage } from '@/features/company/pages/CompanyPage'
 import { NumberingPage } from '@/features/numbering/pages/NumberingPage'
 import { UnitsPage } from '@/features/settings/pages/UnitsPage'
@@ -294,14 +295,21 @@ export function AppRoutes(): React.JSX.Element {
           }
         />
         <Route
+          path="masters/stock-groups"
+          element={
+            <Protected code="item.view">
+              <StockGroupsPage />
+            </Protected>
+          }
+        />
+        <Route
           path="masters/units"
           element={
             <Protected code="item.view">
               <UnitsPage />
             </Protected>
           }
-        />
-        <Route
+        />        <Route
           path="masters/tax-rates"
           element={
             <Protected code="item.view">

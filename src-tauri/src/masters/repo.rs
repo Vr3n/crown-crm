@@ -529,8 +529,9 @@ pub fn list_items(
     if let Some(query) = query {
         let pattern = format!("%{}%", query.to_lowercase());
         clauses.push(
-            "(lower(i.name) LIKE ? OR lower(COALESCE(i.sku, '')) LIKE ? OR lower(COALESCE(i.hsn_sac, '')) LIKE ?)",
+            "(lower(i.name) LIKE ? OR lower(COALESCE(i.sku, '')) LIKE ? OR lower(COALESCE(i.hsn_sac, '')) LIKE ? OR lower(COALESCE(sg.name, '')) LIKE ?)",
         );
+        values.push(pattern.clone().into());
         values.push(pattern.clone().into());
         values.push(pattern.clone().into());
         values.push(pattern.into());
@@ -559,6 +560,7 @@ pub struct NewItem {
     pub sku: Option<String>,
     pub hsn_sac: Option<String>,
     pub uom_id: Option<i64>,
+    pub stock_group_id: Option<i64>,
     pub gst_rate_bps: i64,
     pub cess_rate_bps: i64,
     pub is_service: bool,
@@ -574,17 +576,18 @@ pub struct NewItem {
 
 pub fn insert_item(conn: &Connection, company_id: i64, input: &NewItem) -> AppResult<i64> {
     conn.execute(
-        "INSERT INTO items (company_id, name, sku, hsn_sac, uom_id, gst_rate_bps, cess_rate_bps,
-           is_service, sale_price_minor, purchase_price_minor, sale_price_includes_tax,
-           purchase_price_includes_tax, opening_qty_e4, opening_rate_minor, reorder_level_e4,
-           created_by)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+        "INSERT INTO items (company_id, name, sku, hsn_sac, uom_id, stock_group_id,
+           gst_rate_bps, cess_rate_bps, is_service, sale_price_minor, purchase_price_minor,
+           sale_price_includes_tax, purchase_price_includes_tax, opening_qty_e4,
+           opening_rate_minor, reorder_level_e4, created_by)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
         params![
             company_id,
             input.name,
             input.sku,
             input.hsn_sac,
             input.uom_id,
+            input.stock_group_id,
             input.gst_rate_bps,
             input.cess_rate_bps,
             i64::from(input.is_service),
@@ -608,6 +611,7 @@ pub struct ItemPatch {
     pub sku: Option<Option<String>>,
     pub hsn_sac: Option<Option<String>>,
     pub uom_id: Option<Option<i64>>,
+    pub stock_group_id: Option<Option<i64>>,
     pub gst_rate_bps: Option<i64>,
     pub cess_rate_bps: Option<i64>,
     pub is_service: Option<bool>,
@@ -659,6 +663,10 @@ pub fn update_item(
     if let Some(uom_id) = &patch.uom_id {
         sets.push("uom_id = ?");
         values.push(uom_id.clone().into());
+    }
+    if let Some(stock_group_id) = &patch.stock_group_id {
+        sets.push("stock_group_id = ?");
+        values.push(stock_group_id.clone().into());
     }
     if let Some(gst_rate_bps) = patch.gst_rate_bps {
         sets.push("gst_rate_bps = ?");
@@ -1209,6 +1217,383 @@ pub fn delete_account_group(conn: &Connection, company_id: i64, id: i64) -> AppR
 
     conn.execute(
         "DELETE FROM account_groups WHERE company_id = ?1 AND id = ?2",
+        params![company_id, id],
+    )?;
+    Ok(())
+}
+
+/* -------------------------------------------------------------------------- */
+/* Stock groups                                                                */
+/* -------------------------------------------------------------------------- */
+
+/// The stock tree is as shallow as the account tree. One cap keeps both
+/// pickers predictable.
+pub const MAX_STOCK_GROUP_DEPTH: i64 = MAX_ACCOUNT_GROUP_DEPTH;
+
+#[derive(Debug, Clone)]
+pub struct StockGroup {
+    pub id: i64,
+    pub name: String,
+    pub parent_id: Option<i64>,
+    pub is_active: bool,
+    pub depth: i64,
+    pub item_count: i64,
+    pub child_count: i64,
+}
+
+impl StockGroup {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "id": self.id,
+            "name": self.name,
+            "parentId": self.parent_id,
+            "isActive": self.is_active,
+            "depth": self.depth,
+            "itemCount": self.item_count,
+            "childCount": self.child_count
+        })
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct StockGroupPatch {
+    pub name: Option<String>,
+    /// `Some(None)` moves the group to the root.
+    pub parent_id: Option<Option<i64>>,
+    pub is_active: Option<bool>,
+}
+
+#[derive(Debug, Clone)]
+pub struct StockGroupUsage {
+    pub items: i64,
+    pub children: i64,
+    pub subtree_items: i64,
+}
+
+impl StockGroupUsage {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "items": self.items,
+            "children": self.children,
+            "subtreeItems": self.subtree_items
+        })
+    }
+}
+
+/// `stock_groups` has no sort column, so siblings keep creation order. The id
+/// path is stable and fixed width, which is all pre-order needs.
+const STOCK_GROUP_TREE_SQL: &str = "
+WITH RECURSIVE tree(id, name, parent_id, is_active, depth, sort_path) AS (
+  SELECT id, name, parent_id, is_active, 0, printf('%08d', id)
+  FROM stock_groups
+  WHERE company_id = ?1 AND parent_id IS NULL
+
+  UNION ALL
+
+  SELECT g.id, g.name, g.parent_id, g.is_active, t.depth + 1,
+         t.sort_path || '.' || printf('%08d', g.id)
+  FROM stock_groups g
+  JOIN tree t ON g.parent_id = t.id
+  WHERE g.company_id = ?1 AND t.depth < ?2
+)
+SELECT t.id, t.name, t.parent_id, t.is_active, t.depth,
+       (SELECT COUNT(*) FROM items i
+         WHERE i.company_id = ?1 AND i.stock_group_id = t.id) AS item_count,
+       (SELECT COUNT(*) FROM stock_groups c
+         WHERE c.company_id = ?1 AND c.parent_id = t.id) AS child_count
+FROM tree t
+ORDER BY t.sort_path";
+
+const STOCK_GROUP_ROW_SQL: &str = "
+SELECT id, name, parent_id, is_active, 0, 0, 0
+FROM stock_groups
+WHERE company_id = ?1 AND id = ?2";
+
+fn map_stock_group(row: &rusqlite::Row<'_>) -> rusqlite::Result<StockGroup> {
+    Ok(StockGroup {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        parent_id: row.get(2)?,
+        is_active: row.get::<_, i64>(3)? != 0,
+        depth: row.get(4)?,
+        item_count: row.get(5)?,
+        child_count: row.get(6)?,
+    })
+}
+
+pub fn list_stock_groups(conn: &Connection, company_id: i64) -> AppResult<Vec<StockGroup>> {
+    let mut stmt = conn.prepare(STOCK_GROUP_TREE_SQL)?;
+    let rows = stmt.query_map(params![company_id, READ_DEPTH_GUARD], map_stock_group)?;
+    let mut groups = Vec::new();
+    for row in rows {
+        groups.push(row?);
+    }
+    Ok(groups)
+}
+
+pub fn find_stock_group(
+    conn: &Connection,
+    company_id: i64,
+    id: i64,
+) -> AppResult<Option<StockGroup>> {
+    let mut stmt = conn.prepare(STOCK_GROUP_ROW_SQL)?;
+    let row = stmt
+        .query_row(params![company_id, id], map_stock_group)
+        .optional()?;
+    Ok(row)
+}
+
+pub fn find_stock_group_by_name(
+    conn: &Connection,
+    company_id: i64,
+    name: &str,
+    exclude_id: Option<i64>,
+) -> AppResult<Option<StockGroup>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, name, parent_id, is_active, 0, 0, 0
+         FROM stock_groups
+         WHERE company_id = ?1 AND name = ?2
+           AND (?3 IS NULL OR id <> ?3)
+         LIMIT 1",
+    )?;
+    let row = stmt
+        .query_row(params![company_id, name, exclude_id], map_stock_group)
+        .optional()?;
+    Ok(row)
+}
+
+pub fn stock_group_depth(conn: &Connection, company_id: i64, id: i64) -> AppResult<i64> {
+    let depth: i64 = conn.query_row(
+        "WITH RECURSIVE ancestors(id, parent_id, depth) AS (
+           SELECT id, parent_id, 0
+           FROM stock_groups
+           WHERE company_id = ?1 AND id = ?2
+           UNION ALL
+           SELECT g.id, g.parent_id, a.depth + 1
+           FROM stock_groups g
+           JOIN ancestors a ON g.id = a.parent_id
+           WHERE g.company_id = ?1 AND a.depth < ?3
+         )
+         SELECT COALESCE(MAX(depth), 0) FROM ancestors",
+        params![company_id, id, READ_DEPTH_GUARD],
+        |row| row.get(0),
+    )?;
+    Ok(depth)
+}
+
+pub fn stock_group_subtree_height(
+    conn: &Connection,
+    company_id: i64,
+    id: i64,
+) -> AppResult<i64> {
+    let height: i64 = conn.query_row(
+        "WITH RECURSIVE subtree(id, depth) AS (
+           SELECT id, 0
+           FROM stock_groups
+           WHERE company_id = ?1 AND id = ?2
+           UNION ALL
+           SELECT g.id, s.depth + 1
+           FROM stock_groups g
+           JOIN subtree s ON g.parent_id = s.id
+           WHERE g.company_id = ?1 AND s.depth < ?3
+         )
+         SELECT COALESCE(MAX(depth), 0) FROM subtree",
+        params![company_id, id, READ_DEPTH_GUARD],
+        |row| row.get(0),
+    )?;
+    Ok(height)
+}
+
+pub fn stock_group_is_descendant(
+    conn: &Connection,
+    company_id: i64,
+    ancestor_id: i64,
+    candidate_id: i64,
+) -> AppResult<bool> {
+    let exists: i64 = conn.query_row(
+        "WITH RECURSIVE subtree(id, depth) AS (
+           SELECT id, 0
+           FROM stock_groups
+           WHERE company_id = ?1 AND id = ?2
+           UNION ALL
+           SELECT g.id, s.depth + 1
+           FROM stock_groups g
+           JOIN subtree s ON g.parent_id = s.id
+           WHERE g.company_id = ?1 AND s.depth < ?4
+         )
+         SELECT EXISTS(SELECT 1 FROM subtree WHERE id = ?3)",
+        params![company_id, ancestor_id, candidate_id, READ_DEPTH_GUARD],
+        |row| row.get(0),
+    )?;
+    Ok(exists != 0)
+}
+
+pub fn stock_group_subtree_ids(
+    conn: &Connection,
+    company_id: i64,
+    id: i64,
+) -> AppResult<Vec<i64>> {
+    let mut stmt = conn.prepare(
+        "WITH RECURSIVE subtree(id, depth) AS (
+           SELECT id, 0
+           FROM stock_groups
+           WHERE company_id = ?1 AND id = ?2
+           UNION ALL
+           SELECT g.id, s.depth + 1
+           FROM stock_groups g
+           JOIN subtree s ON g.parent_id = s.id
+           WHERE g.company_id = ?1 AND s.depth < ?3
+         )
+         SELECT id FROM subtree ORDER BY depth, id",
+    )?;
+    let rows = stmt.query_map(params![company_id, id, READ_DEPTH_GUARD], |row| row.get(0))?;
+    let mut ids = Vec::new();
+    for row in rows {
+        ids.push(row?);
+    }
+    Ok(ids)
+}
+
+pub fn stock_group_usage(
+    conn: &Connection,
+    company_id: i64,
+    id: i64,
+) -> AppResult<StockGroupUsage> {
+    let items: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM items WHERE company_id = ?1 AND stock_group_id = ?2",
+        params![company_id, id],
+        |row| row.get(0),
+    )?;
+    let children: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM stock_groups WHERE company_id = ?1 AND parent_id = ?2",
+        params![company_id, id],
+        |row| row.get(0),
+    )?;
+    let subtree_items: i64 = conn.query_row(
+        "WITH RECURSIVE subtree(id, depth) AS (
+           SELECT id, 0
+           FROM stock_groups
+           WHERE company_id = ?1 AND id = ?2
+           UNION ALL
+           SELECT g.id, s.depth + 1
+           FROM stock_groups g
+           JOIN subtree s ON g.parent_id = s.id
+           WHERE g.company_id = ?1 AND s.depth < ?3
+         )
+         SELECT COUNT(*)
+         FROM items i JOIN subtree s ON i.stock_group_id = s.id
+         WHERE i.company_id = ?1",
+        params![company_id, id, READ_DEPTH_GUARD],
+        |row| row.get(0),
+    )?;
+    Ok(StockGroupUsage { items, children, subtree_items })
+}
+
+pub fn insert_stock_group(
+    conn: &Connection,
+    company_id: i64,
+    name: &str,
+    parent_id: Option<i64>,
+) -> AppResult<i64> {
+    if find_stock_group_by_name(conn, company_id, name, None)?.is_some() {
+        return Err(AppError::validation(format!(
+            "\"{name}\" already exists in this company"
+        )));
+    }
+
+    if let Some(parent_id) = parent_id {
+        let parent = find_stock_group(conn, company_id, parent_id)?
+            .ok_or_else(|| AppError::validation("Parent group was not found"))?;
+        let depth = stock_group_depth(conn, company_id, parent.id)? + 1;
+        if depth > MAX_STOCK_GROUP_DEPTH {
+            return Err(AppError::validation(format!(
+                "Groups can be nested {MAX_STOCK_GROUP_DEPTH} levels deep"
+            )));
+        }
+    }
+
+    conn.execute(
+        "INSERT INTO stock_groups (company_id, name, parent_id) VALUES (?1, ?2, ?3)",
+        params![company_id, name, parent_id],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+pub fn update_stock_group(
+    conn: &Connection,
+    company_id: i64,
+    id: i64,
+    patch: &StockGroupPatch,
+) -> AppResult<StockGroup> {
+    let current = find_stock_group(conn, company_id, id)?
+        .ok_or_else(|| AppError::not_found("Stock group was not found"))?;
+
+    let next_name = patch.name.clone().unwrap_or_else(|| current.name.clone());
+    if next_name != current.name
+        && find_stock_group_by_name(conn, company_id, &next_name, Some(id))?.is_some()
+    {
+        return Err(AppError::validation(format!(
+            "\"{next_name}\" already exists in this company"
+        )));
+    }
+
+    let next_parent = patch.parent_id.unwrap_or(current.parent_id);
+    let next_active = patch.is_active.unwrap_or(current.is_active);
+
+    if next_parent == Some(id) {
+        return Err(AppError::validation("A group cannot be its own parent"));
+    }
+
+    if let Some(parent_id) = next_parent {
+        let parent = find_stock_group(conn, company_id, parent_id)?
+            .ok_or_else(|| AppError::validation("Parent group was not found"))?;
+
+        if stock_group_is_descendant(conn, company_id, id, parent_id)? {
+            return Err(AppError::validation(
+                "A group cannot move inside itself or its descendants",
+            ));
+        }
+
+        let parent_depth = stock_group_depth(conn, company_id, parent.id)?;
+        let height = stock_group_subtree_height(conn, company_id, id)?;
+        if parent_depth + 1 + height > MAX_STOCK_GROUP_DEPTH {
+            return Err(AppError::validation(format!(
+                "Groups can be nested {MAX_STOCK_GROUP_DEPTH} levels deep"
+            )));
+        }
+    } else {
+        let height = stock_group_subtree_height(conn, company_id, id)?;
+        if height > MAX_STOCK_GROUP_DEPTH {
+            return Err(AppError::validation(format!(
+                "Groups can be nested {MAX_STOCK_GROUP_DEPTH} levels deep"
+            )));
+        }
+    }
+
+    conn.execute(
+        "UPDATE stock_groups SET name = ?1, parent_id = ?2, is_active = ?3
+         WHERE company_id = ?4 AND id = ?5",
+        params![next_name, next_parent, i64::from(next_active), company_id, id],
+    )?;
+
+    find_stock_group(conn, company_id, id)?
+        .ok_or_else(|| AppError::internal("Updated group could not be read back"))
+}
+
+pub fn delete_stock_group(conn: &Connection, company_id: i64, id: i64) -> AppResult<()> {
+    find_stock_group(conn, company_id, id)?
+        .ok_or_else(|| AppError::not_found("Stock group was not found"))?;
+
+    let usage = stock_group_usage(conn, company_id, id)?;
+    if usage.items > 0 || usage.children > 0 {
+        return Err(AppError::validation(format!(
+            "This group is used by {} item(s) and {} subgroup(s)",
+            usage.items, usage.children
+        )));
+    }
+
+    conn.execute(
+        "DELETE FROM stock_groups WHERE company_id = ?1 AND id = ?2",
         params![company_id, id],
     )?;
     Ok(())
