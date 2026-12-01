@@ -22,6 +22,7 @@
     "dev:web": "vite",
     "build": "tauri build",
     "build:web": "vite build",
+    "build:web:debugger": "node -e \"process.env.CROWN_DEBUGGER='1';const r=require('node:child_process').spawnSync(process.execPath,['node_modules/vite/bin/vite.js','build'],{stdio:'inherit'});process.exit(r.status??1)\"",
     "smoke:win": "node scripts/smoke-tauri.mjs",
     "smoke:ui": "node scripts/smoke-ui.mjs",
     "logs": "node scripts/logs.mjs",

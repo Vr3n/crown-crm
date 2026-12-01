@@ -175,6 +175,22 @@ fn open_debug_window(app: tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// Which page the debugger window loads.
+///
+/// `devUrl` stays in the config that a packaged build embeds, so its presence
+/// says nothing about where the page lives. Only `tauri dev` serves the page,
+/// which is what `is_dev` answers. Trusting `dev_url` alone is why a packaged
+/// debug build kept pointing at `http://localhost:5173/debug.html`.
+#[cfg(debug_assertions)]
+fn debug_window_url(dev_url: Option<&tauri::Url>, served_by_dev_server: bool) -> tauri::WebviewUrl {
+    match dev_url {
+        Some(base) if served_by_dev_server => {
+            tauri::WebviewUrl::External(base.join("debug.html").unwrap_or_else(|_| base.clone()))
+        }
+        _ => tauri::WebviewUrl::App("debug.html".into()),
+    }
+}
+
 /// Builds the debugger window hidden, at startup, so opening it is instant and
 /// uses the same window path as the app.
 #[cfg(debug_assertions)]
@@ -185,14 +201,7 @@ fn create_debug_window(app: &tauri::AppHandle) -> tauri::Result<()> {
         return Ok(());
     }
 
-    // In development the page lives on the Vite server. In a packaged debug
-    // build it is the bundled `debug.html`.
-    let url = match app.config().build.dev_url.clone() {
-        Some(base) => tauri::WebviewUrl::External(
-            base.join("debug.html").unwrap_or(base),
-        ),
-        None => tauri::WebviewUrl::App("debug.html".into()),
-    };
+    let url = debug_window_url(app.config().build.dev_url.as_ref(), tauri::is_dev());
     logging::info("debug", "window.create", None, json!({ "url": url.to_string() }));
 
     let window = tauri::WebviewWindowBuilder::new(app, "debug", url)
@@ -363,4 +372,39 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + 
 #[cfg(not(debug_assertions))]
 fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static {
     tauri::generate_handler![rpc, log_event]
+}
+
+#[cfg(all(test, debug_assertions))]
+mod debug_window {
+    use super::*;
+
+    fn url_text(text: &str) -> tauri::Url {
+        text.parse().expect("valid test url")
+    }
+
+    #[test]
+    fn tauri_dev_loads_the_page_from_the_vite_server() {
+        let dev = url_text("http://localhost:5173");
+        assert_eq!(
+            debug_window_url(Some(&dev), true),
+            tauri::WebviewUrl::External(url_text("http://localhost:5173/debug.html"))
+        );
+    }
+
+    #[test]
+    fn packaged_debug_build_loads_the_bundled_page_even_with_a_dev_url() {
+        let dev = url_text("http://localhost:5173");
+        assert_eq!(
+            debug_window_url(Some(&dev), false),
+            tauri::WebviewUrl::App("debug.html".into())
+        );
+    }
+
+    #[test]
+    fn no_dev_url_loads_the_bundled_page() {
+        assert_eq!(
+            debug_window_url(None, false),
+            tauri::WebviewUrl::App("debug.html".into())
+        );
+    }
 }
