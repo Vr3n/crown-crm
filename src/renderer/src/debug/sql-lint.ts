@@ -30,7 +30,28 @@ function bare(sql: string): string {
   return withoutComments(sql).replace(/'(?:[^']|'')*'/g, "''")
 }
 
+/**
+ * The lint result depends only on the statement text, so it is cached by that
+ * text. The call tree and the inspector both lint every statement, and typing in
+ * a filter re-renders the whole list; without this, four regexes ran per
+ * statement per keystroke. Bounded so a long session cannot grow it forever.
+ */
+const LINT_CACHE_LIMIT = 200
+const lintCache = new Map<string, SqlIssue[]>()
+
 export function lintSql(sql: string): SqlIssue[] {
+  const cached = lintCache.get(sql)
+  if (cached) return cached
+  const issues = lintOnce(sql)
+  if (lintCache.size >= LINT_CACHE_LIMIT) {
+    const oldest = lintCache.keys().next().value
+    if (oldest !== undefined) lintCache.delete(oldest)
+  }
+  lintCache.set(sql, issues)
+  return issues
+}
+
+function lintOnce(sql: string): SqlIssue[] {
   const text = bare(sql)
   const readable = withoutComments(sql)
   const issues: SqlIssue[] = []

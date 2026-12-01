@@ -88,3 +88,36 @@ export function cellText(row: PayloadRow): string {
   const text = String(row.value)
   return text.length > 240 ? `${text.slice(0, 239)}…` : text
 }
+
+export interface PayloadChange {
+  path: string
+  pinned: string
+  current: string
+}
+
+/**
+ * The leaves whose values differ between two payloads of the same shape.
+ *
+ * Only paths present in both are compared. A key that exists on one side is a
+ * shape change, and the span diff already says a span was added or removed;
+ * listing it here as a changed value would repeat that and read as a false
+ * comparison.
+ */
+export function diffPayload(
+  pinned: unknown,
+  current: unknown,
+  maxRows = DEFAULT_MAX_ROWS
+): { changes: PayloadChange[]; hidden: number } {
+  const before = flattenPayload(pinned, maxRows)
+  const after = flattenPayload(current, maxRows)
+  const left = new Map(before.rows.map((row) => [row.path, cellText(row)]))
+  const changes: PayloadChange[] = []
+  for (const row of after.rows) {
+    const was = left.get(row.path)
+    const now = cellText(row)
+    if (was !== undefined && was !== now) {
+      changes.push({ path: row.path, pinned: was, current: now })
+    }
+  }
+  return { changes, hidden: before.hidden + after.hidden }
+}

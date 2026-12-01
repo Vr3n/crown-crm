@@ -15,7 +15,16 @@
  */
 
 export type SpanSide = 'renderer' | 'backend'
-export type SpanKind = 'rpc' | 'sql'
+
+/**
+ * What produced a span.
+ *
+ * `query` is the renderer span a TanStack query or mutation opens around the
+ * work that caused the call, so a trace reads query → RPC → command → SQL.
+ * It is renderer work like `rpc`, so it shares the UI colour rather than
+ * introducing a fourth role.
+ */
+export type SpanKind = 'rpc' | 'sql' | 'query'
 export type SpanStatus = 'ok' | 'error'
 
 export interface SpanError {
@@ -91,6 +100,8 @@ export interface CacheEvent {
   data?: unknown
   error?: string
   variables?: unknown
+  /** Time from fetch or mutation start to settle, when the event carried one. */
+  durationMs?: number
 }
 
 /** A gap longer than this starts a new group even on the same screen. */
@@ -115,7 +126,12 @@ export function summarizeTraces(spans: SpanRecord[]): TraceSummary[] {
   const traces: TraceSummary[] = []
   for (const [traceId, list] of groups) {
     const ordered = [...list].sort(byStart)
-    const root = ordered.find((span) => span.side === 'renderer') ?? ordered[0]
+    // Name the trace after the RPC channel, not the query span that opened the
+    // trace: `accounts:groups` is what a person recognises, a key is not.
+    const root =
+      ordered.find((span) => span.side === 'renderer' && span.kind === 'rpc') ??
+      ordered.find((span) => span.side === 'renderer') ??
+      ordered[0]
     const startedAt = ordered[0].startedAt
     const ends = ordered.map((span) => span.startedAt + span.durationMs)
     const error = ordered.find((span) => span.error)?.error ?? null
@@ -257,6 +273,102 @@ export function formatMs(ms: number): string {
   if (ms < 1) return `${Math.round(ms * 1000)} µs`
   if (ms < 1000) return `${ms < 10 ? ms.toFixed(2) : ms.toFixed(1)} ms`
   return `${(ms / 1000).toFixed(2)} s`
+}
+
+/** A signed duration, for a diff. Unchanged work says so in words. */
+export function formatMsDelta(ms: number): string {
+  if (!Number.isFinite(ms)) return '—'
+  if (Math.abs(ms) < 0.005) return 'no change'
+  return `${ms > 0 ? '+' : '-'}${formatMs(Math.abs(ms))}`
+}
+
+/** A signed percentage, or an em dash when there is no baseline to divide by. */
+export function formatPercentDelta(percent: number | null): string {
+  if (percent === null || !Number.isFinite(percent)) return '—'
+  if (Math.abs(percent) < 0.05) return '0%'
+  const rounded = Math.abs(percent) >= 100 ? Math.round(percent) : Math.round(percent * 10) / 10
+  return `${rounded > 0 ? '+' : ''}${rounded}%`
+}
+
+export type DiffPresence = 'both' | 'added' | 'removed'
+
+/**
+ * One line of a pinned-versus-selected trace diff.
+ *
+ * Spans line up by name and depth, never by id: ids are minted per capture and
+ * carry no meaning across two runs. The ordinal inside `key` keeps two identical
+ * statements at the same depth on separate rows instead of collapsing them.
+ */
+export interface SpanDiffRow {
+  key: string
+  name: string
+  depth: number
+  side: SpanSide
+  kind: SpanKind
+  /** `added` means only the selected trace has it, `removed` only the pinned one. */
+  presence: DiffPresence
+  pinned: SpanRecord | null
+  current: SpanRecord | null
+  deltaMs: number | null
+  /** Null when there is no pinned baseline, so a new span is not "100% slower". */
+  deltaPercent: number | null
+}
+
+interface IdentifiedSpan {
+  key: string
+  node: SpanNode
+}
+
+function identified(spans: SpanRecord[]): IdentifiedSpan[] {
+  const seen = new Map<string, number>()
+  return flattenTree(buildTree(spans)).map((node) => {
+    const base = `${node.depth}|${node.name}`
+    const ordinal = seen.get(base) ?? 0
+    seen.set(base, ordinal + 1)
+    return { key: `${base}|${ordinal}`, node }
+  })
+}
+
+/**
+ * Lines two captures of the same channel up row by row.
+ *
+ * The pinned trace is the baseline. Rows keep its order; spans only the
+ * selected trace has follow, so a reader sees the old shape first and the
+ * additions after it rather than hunting through an interleaved list.
+ */
+export function diffSpans(pinned: SpanRecord[], current: SpanRecord[]): SpanDiffRow[] {
+  const before = identified(pinned)
+  const after = identified(current)
+  const afterByKey = new Map(after.map((entry) => [entry.key, entry.node]))
+  const matched = new Set<string>()
+  const rows: SpanDiffRow[] = []
+
+  const rowOf = (key: string, left: SpanNode | null, right: SpanNode | null): SpanDiffRow => {
+    const deltaMs = left && right ? right.durationMs - left.durationMs : null
+    return {
+      key,
+      name: (right ?? left)?.name ?? 'unknown',
+      depth: (right ?? left)?.depth ?? 0,
+      side: (right ?? left)?.side ?? 'renderer',
+      kind: (right ?? left)?.kind ?? 'rpc',
+      presence: left && right ? 'both' : right ? 'added' : 'removed',
+      pinned: left,
+      current: right,
+      deltaMs,
+      deltaPercent:
+        left && right && left.durationMs > 0 ? (deltaMs! / left.durationMs) * 100 : null
+    }
+  }
+
+  for (const entry of before) {
+    const match = afterByKey.get(entry.key) ?? null
+    if (match) matched.add(entry.key)
+    rows.push(rowOf(entry.key, entry.node, match))
+  }
+  for (const entry of after) {
+    if (!matched.has(entry.key)) rows.push(rowOf(entry.key, null, entry.node))
+  }
+  return rows
 }
 
 export function formatClock(startedAt: number): string {

@@ -50,7 +50,7 @@ const KIND_COLOR: Record<'rpc' | 'sql', string> = {
   sql: 'var(--stamp)'
 }
 
-export function spanColor(side: 'renderer' | 'backend', kind: 'rpc' | 'sql'): string {
+export function spanColor(side: 'renderer' | 'backend', kind: 'rpc' | 'sql' | 'query'): string {
   return kind === 'sql' ? KIND_COLOR.sql : SIDE_COLOR[side]
 }
 

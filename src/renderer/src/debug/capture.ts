@@ -12,7 +12,8 @@ import type { CacheEvent, SpanRecord } from './model'
  *
  * 1. Every RPC call, with the exact argument list, the unwrapped result or
  *    error, and the JS stack that led there.
- * 2. Every TanStack Query cache change, which is where renderer data comes from.
+ * 2. Every TanStack query and mutation, as a work span that parents the calls it
+ *    started, and every cache change, which is where renderer data comes from.
  * 3. (The backend adds its own command and SQL spans.)
  *
  * Nothing is kept in memory here. The debugger is a second window with its own
@@ -27,6 +28,7 @@ interface Pending {
   id: string
   channel: string
   traceId: string
+  parentId: string | null
   args: unknown[]
   startedAt: number
   t0: number
@@ -34,11 +36,25 @@ interface Pending {
   route: string
 }
 
+interface Work {
+  id: string
+  name: string
+  input: unknown
+  startedAt: number
+  t0: number
+  route: string
+  /** Decided by the first call the work caused, so the span joins that trace. */
+  traceId: string | null
+}
+
 const pending = new Map<string, Pending>()
+const openWork = new Map<string, Work>()
+let currentWork: Work | null = null
 const spanQueue: SpanRecord[] = []
 const cacheQueue: CacheEvent[] = []
 let timer: ReturnType<typeof setTimeout> | null = null
 let spanSeq = 0
+let workSeq = 0
 let cacheSeq = 0
 
 function isTauri(): boolean {
@@ -98,10 +114,13 @@ async function flush(): Promise<void> {
 const sink: DebugSink = {
   beginCall(channel, args, traceId): SpanHandle {
     const id = `r${++spanSeq}`
+    const parent = currentWork
+    if (parent) parent.traceId ??= traceId
     pending.set(id, {
       id,
       channel,
       traceId,
+      parentId: parent?.id ?? null,
       args,
       startedAt: Date.now(),
       t0: performance.now(),
@@ -118,7 +137,7 @@ const sink: DebugSink = {
     spanQueue.push({
       id: entry.id,
       traceId: entry.traceId,
-      parentId: null,
+      parentId: entry.parentId,
       side: 'renderer',
       kind: 'rpc',
       name: entry.channel,
@@ -132,6 +151,57 @@ const sink: DebugSink = {
       route: entry.route
     })
     scheduleFlush()
+  },
+
+  beginWork(name, input): SpanHandle {
+    const id = `w${++workSeq}`
+    openWork.set(id, {
+      id,
+      name,
+      input,
+      startedAt: Date.now(),
+      t0: performance.now(),
+      route: currentRoute(),
+      traceId: null
+    })
+    return { id }
+  },
+
+  endWork(handle, error: DebugError | null): void {
+    const entry = openWork.get(handle.id)
+    openWork.delete(handle.id)
+    // A query that never touched the app had nothing to show: a cache hit is
+    // not a call, and a span with no children would only add noise to the list.
+    if (!entry || !entry.traceId) return
+    spanQueue.push({
+      id: entry.id,
+      traceId: entry.traceId,
+      parentId: null,
+      side: 'renderer',
+      kind: 'query',
+      name: entry.name,
+      startedAt: entry.startedAt,
+      durationMs: performance.now() - entry.t0,
+      status: error ? 'error' : 'ok',
+      input: entry.input,
+      output: null,
+      error: error ?? null,
+      stack: [],
+      route: entry.route
+    })
+    scheduleFlush()
+  },
+
+  withinWork<T>(handle, fn: () => T): T {
+    const entry = openWork.get(handle.id)
+    if (!entry) return fn()
+    const previous = currentWork
+    currentWork = entry
+    try {
+      return fn()
+    } finally {
+      currentWork = previous
+    }
   }
 }
 
@@ -141,6 +211,16 @@ function readAction(action: unknown): string | undefined {
     return typeof type === 'string' ? type : undefined
   }
   return undefined
+}
+
+/** A manual cache write can share the `success` action type with a real fetch. */
+function isManual(action: unknown): boolean {
+  return (
+    !!action &&
+    typeof action === 'object' &&
+    'manual' in action &&
+    (action as { manual?: unknown }).manual === true
+  )
 }
 
 function messageOf(error: unknown): string {
@@ -154,19 +234,49 @@ function record(event: Omit<CacheEvent, 'id' | 'at'>): void {
 }
 
 /**
+ * Fetch timings for cache events.
+ *
+ * TanStack reports lifecycle changes, not durations. A `fetch` (or a `pending`
+ * mutation) stamps the clock and the settle reads it back, which is the only
+ * honest source for the heat on the Cache tab. Events that carry no fetch, such
+ * as a manual `setData`, get no duration and render their timestamp plain.
+ */
+const timings = new Map<string, number>()
+const TIMING_LIMIT = 400
+
+function startTiming(id: string): void {
+  if (timings.size >= TIMING_LIMIT) timings.clear()
+  timings.set(id, performance.now())
+}
+
+function stopTiming(id: string): number | undefined {
+  const t0 = timings.get(id)
+  if (t0 === undefined) return undefined
+  timings.delete(id)
+  return performance.now() - t0
+}
+
+/**
  * Query and mutation cache events. TanStack already publishes these; nothing in
  * a feature file needs to change for the debugger to see the data layer.
  */
 function watchCaches(client: QueryClient): void {
   client.getQueryCache().subscribe((event) => {
     const { query } = event
+    const action = ('action' in event ? readAction(event.action) : undefined) ?? event.type
+    const timing = `q:${query.queryHash}`
+    if (action === 'fetch') startTiming(timing)
+    const manual = 'action' in event && isManual(event.action)
+    const durationMs =
+      action === 'error' || (action === 'success' && !manual) ? stopTiming(timing) : undefined
     record({
       kind: 'query',
-      action: ('action' in event ? readAction(event.action) : undefined) ?? event.type,
+      action,
       key: query.queryHash,
       status: query.state.status,
       data: event.type === 'removed' ? undefined : query.state.data,
-      error: query.state.error ? messageOf(query.state.error) : undefined
+      error: query.state.error ? messageOf(query.state.error) : undefined,
+      durationMs
     })
   })
 
@@ -174,14 +284,19 @@ function watchCaches(client: QueryClient): void {
     if (!('mutation' in event) || !event.mutation) return
     const { mutation } = event
     const key = mutation.options.mutationKey
+    const action = ('action' in event ? readAction(event.action) : undefined) ?? event.type
+    const timing = `m:${mutation.mutationId}`
+    if (action === 'pending') startTiming(timing)
+    const durationMs = action === 'success' || action === 'error' ? stopTiming(timing) : undefined
     record({
       kind: 'mutation',
-      action: ('action' in event ? readAction(event.action) : undefined) ?? event.type,
+      action,
       key: key ? JSON.stringify(key) : 'mutation',
       status: mutation.state.status,
       data: mutation.state.data,
       error: mutation.state.error ? messageOf(mutation.state.error) : undefined,
-      variables: mutation.state.variables
+      variables: mutation.state.variables,
+      durationMs
     })
   })
 }
@@ -199,5 +314,8 @@ export function installDebugCapture(client: QueryClient): () => void {
   return () => {
     installDebugSink(null)
     window.removeEventListener('beforeunload', onUnload)
+    currentWork = null
+    openWork.clear()
+    timings.clear()
   }
 }

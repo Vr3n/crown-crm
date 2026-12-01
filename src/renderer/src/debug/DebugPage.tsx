@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, ChevronRight, Copy, Database, Pause, Play, Trash2, X } from 'lucide-react'
+import { ChevronDown, ChevronRight, Copy, Database, Pause, Pin, Play, Trash2, X } from 'lucide-react'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import {
   buildTree,
+  diffSpans,
   flattenTree,
   formatClock,
   formatMs,
+  formatMsDelta,
+  formatPercentDelta,
   preview,
   statementsOf,
   summarizeTraces,
@@ -13,6 +16,7 @@ import {
   waterfall,
   type CallGroup,
   type CacheEvent,
+  type SpanDiffRow,
   type SpanNode,
   type SpanRecord,
   type TraceSummary
@@ -20,6 +24,7 @@ import {
 import { groupColor, heatColor, spanColor, HEAT_BANDS } from './palette'
 import { CodeBlock } from './CodeBlock'
 import { PayloadView } from './PayloadView'
+import { diffPayload } from './payload'
 import { TraceGraph } from './TraceGraph'
 import { Splitter } from './splitter'
 import { useStoredSize } from './use-stored-size'
@@ -140,6 +145,48 @@ function Duration({ ms, className = '' }: { ms: number; className?: string }): R
     >
       {formatMs(ms)}
     </span>
+  )
+}
+
+const AXIS_STEPS = [0, 0.25, 0.5, 0.75, 1] as const
+
+/** The axis always speaks milliseconds below a second, so a tick reads as a cost. */
+function axisLabel(ms: number): string {
+  if (ms === 0) return '0 ms'
+  if (ms < 1000) return `${ms < 10 ? ms.toFixed(2) : ms.toFixed(1)} ms`
+  return formatMs(ms)
+}
+
+/**
+ * The waterfall's scale, in milliseconds.
+ *
+ * A bar's width only means something against a ruler. Five ticks from zero to
+ * the trace total let a reader tell 20ms from 200ms without hovering every bar.
+ */
+function TimeAxis({ total }: { total: number }): React.JSX.Element {
+  return (
+    <div
+      aria-label="Time axis"
+      className="relative mt-0.5 h-4 border-t border-border/60 select-none"
+    >
+      {AXIS_STEPS.map((step, index) => (
+        <span
+          key={step}
+          className="absolute top-0.5 font-mono text-[0.5625rem] tabular-nums text-muted-foreground"
+          style={{
+            left: `${step * 100}%`,
+            transform:
+              index === 0
+                ? undefined
+                : index === AXIS_STEPS.length - 1
+                  ? 'translateX(-100%)'
+                  : 'translateX(-50%)'
+          }}
+        >
+          {axisLabel(total * step)}
+        </span>
+      ))}
+    </div>
   )
 }
 
@@ -635,22 +682,220 @@ function SpanInspector({
   )
 }
 
+/* ------------------------------------------------------------- trace diff */
+
+/**
+ * The pinned capture beside the selected one, row for row.
+ *
+ * Rows come pre-paired by name and depth from `diffSpans`. Both durations keep
+ * the heat the rest of the window uses, and the delta is stated in milliseconds
+ * and percent. A span that only one side has is labelled instead of being shown
+ * as a winner or a zero, because that is not what a comparison means.
+ */
+function DiffRows({
+  rows,
+  selectedKey,
+  onSelect
+}: {
+  rows: SpanDiffRow[]
+  selectedKey: string | null
+  onSelect: (key: string) => void
+}): React.JSX.Element {
+  if (rows.length === 0) {
+    return (
+      <p className="px-3 py-6 text-[0.75rem] text-muted-foreground">
+        Neither capture has a span to line up.
+      </p>
+    )
+  }
+
+  return (
+    <div>
+      <div className="sticky top-0 z-10 flex items-center gap-1.5 border-b border-border bg-muted py-1 pl-2 pr-2 font-mono text-[0.5625rem] uppercase tracking-[0.1em] text-muted-foreground">
+        <span className="flex-1">Span</span>
+        <span className="w-16 shrink-0 text-right">Pinned</span>
+        <span className="w-16 shrink-0 text-right">Selected</span>
+        <span className="w-28 shrink-0 text-right">Delta</span>
+      </div>
+      <ul role="tree" aria-label="Span diff">
+        {rows.map((row) => {
+          const active = row.key === selectedKey
+          const tone = spanColor(row.side, row.kind)
+          return (
+            <li key={row.key} role="treeitem" aria-selected={active} aria-level={row.depth + 1}>
+              <div
+                className={`flex cursor-default items-center gap-1.5 border-b border-border/40 py-1 pr-2 ${
+                  active ? 'bg-accent-soft' : 'hover:bg-muted/40'
+                }`}
+                style={{ paddingLeft: `${0.5 + row.depth * 1.1}rem` }}
+                onClick={() => onSelect(row.key)}
+              >
+                <span className="h-4 w-[2px] shrink-0" style={{ backgroundColor: tone }} />
+                <KindBadge color={tone}>
+                  {row.side === 'renderer' ? 'ui' : 'rust'} {row.kind}
+                </KindBadge>
+                <span
+                  className="min-w-0 flex-1 truncate font-mono text-[0.75rem] text-foreground"
+                  title={row.name}
+                >
+                  {row.name}
+                </span>
+                <span className="w-16 shrink-0 text-right">
+                  {row.pinned ? (
+                    <Duration ms={row.pinned.durationMs} className="text-[0.6875rem]" />
+                  ) : (
+                    <span className="font-mono text-[0.6875rem] text-muted-foreground">—</span>
+                  )}
+                </span>
+                <span className="w-16 shrink-0 text-right">
+                  {row.current ? (
+                    <Duration ms={row.current.durationMs} className="text-[0.6875rem]" />
+                  ) : (
+                    <span className="font-mono text-[0.6875rem] text-muted-foreground">—</span>
+                  )}
+                </span>
+                <span className="w-28 shrink-0 text-right font-mono text-[0.6875rem] tabular-nums">
+                  {row.presence === 'both' ? (
+                    <>
+                      <span>{formatMsDelta(row.deltaMs ?? 0)}</span>
+                      <span className="ml-1 text-muted-foreground">
+                        {formatPercentDelta(row.deltaPercent)}
+                      </span>
+                    </>
+                  ) : (
+                    <span className="uppercase tracking-[0.08em] text-muted-foreground">
+                      {row.presence}
+                    </span>
+                  )}
+                </span>
+              </div>
+            </li>
+          )
+        })}
+      </ul>
+    </div>
+  )
+}
+
+const MAX_CHANGED_VALUES = 100
+
+/** `output` + `[0].name` reads better as `output[0].name` than `output.[0].name`. */
+function underRoot(root: string, path: string): string {
+  return path.startsWith('[') ? `${root}${path}` : `${root}.${path}`
+}
+
+interface DiffChange {
+  path: string
+  pinned: string
+  current: string
+}
+
+function payloadChanges(row: SpanDiffRow): DiffChange[] {
+  if (!row.pinned || !row.current) return []
+  const input = diffPayload(row.pinned.input, row.current.input)
+  const output = diffPayload(row.pinned.output, row.current.output)
+  return [
+    ...input.changes.map((change) => ({ ...change, path: underRoot('input', change.path) })),
+    ...output.changes.map((change) => ({ ...change, path: underRoot('output', change.path) }))
+  ]
+}
+
+/** Timing and payload changes for the diff row in focus. */
+function DiffInspector({ row }: { row: SpanDiffRow | null }): React.JSX.Element {
+  const changed = row ? payloadChanges(row) : []
+
+  if (!row) {
+    return (
+      <p className="p-4 text-[0.75rem] leading-relaxed text-muted-foreground">
+        Pick a row to compare its timing and the values that crossed the boundary.
+      </p>
+    )
+  }
+
+  const tone = spanColor(row.side, row.kind)
+  const shown = changed.slice(0, MAX_CHANGED_VALUES)
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border px-3 py-1.5">
+        <StatusDot status={(row.current ?? row.pinned)?.status ?? 'ok'} />
+        <span className="min-w-0 truncate font-mono text-[0.8125rem] font-medium">{row.name}</span>
+        <KindBadge color={tone}>
+          {row.side === 'renderer' ? 'ui' : 'rust'} {row.kind}
+        </KindBadge>
+        <span className="flex items-center gap-1.5 font-mono text-[0.625rem] text-muted-foreground">
+          <span>pinned</span>
+          {row.pinned ? <Duration ms={row.pinned.durationMs} /> : <span>—</span>}
+          <span>→</span>
+          <span>selected</span>
+          {row.current ? <Duration ms={row.current.durationMs} /> : <span>—</span>}
+        </span>
+        {row.presence === 'both' ? (
+          <span className="font-mono text-[0.6875rem] tabular-nums">
+            {formatMsDelta(row.deltaMs ?? 0)}
+            <span className="ml-1 text-muted-foreground">
+              {formatPercentDelta(row.deltaPercent)}
+            </span>
+          </span>
+        ) : (
+          <KindBadge color="var(--muted-foreground)">{row.presence}</KindBadge>
+        )}
+      </div>
+
+      <div className="min-h-0 flex-1 overflow-auto">
+        {row.presence !== 'both' ? (
+          <p className="p-4 text-[0.75rem] text-muted-foreground">
+            This span exists in only one capture, so it has no timing or payload to compare.
+          </p>
+        ) : shown.length === 0 ? (
+          <p className="p-4 text-[0.75rem] text-muted-foreground">No payload values changed.</p>
+        ) : (
+          <table className="w-full border-collapse font-mono text-[0.6875rem]">
+            <thead>
+              <tr className="text-left text-[0.5625rem] uppercase tracking-[0.1em] text-muted-foreground">
+                <th className="border-b border-border px-3 py-1 font-medium">Path</th>
+                <th className="border-b border-border px-3 py-1 font-medium">Pinned</th>
+                <th className="border-b border-border px-3 py-1 font-medium">Selected</th>
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((change) => (
+                <tr key={change.path} className="border-b border-border/40">
+                  <td className="px-3 py-1 text-foreground/85">{change.path}</td>
+                  <td className="px-3 py-1 text-muted-foreground">{change.pinned}</td>
+                  <td className="px-3 py-1 text-foreground">{change.current}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        {changed.length > shown.length && (
+          <p className="px-3 py-1 font-mono text-[0.625rem] text-muted-foreground">
+            {changed.length - shown.length} more changed values are not shown.
+          </p>
+        )}
+      </div>
+    </div>
+  )
+}
+
 /* ------------------------------------------------------------- cache panes */
 
 function CacheList({
   events,
   selectedId,
-  onSelect
+  onSelect,
+  hint
 }: {
   events: CacheEvent[]
   selectedId: string | null
   onSelect: (id: string) => void
+  hint?: string
 }): React.JSX.Element {
   if (events.length === 0) {
     return (
       <p className="px-3 py-6 text-[0.75rem] leading-relaxed text-muted-foreground">
-        No cache activity yet. Every query fetch, mutation and invalidation shows up here as
-        TanStack reports it.
+        {hint ??
+          'No cache activity yet. Every query fetch, mutation and invalidation shows up here as TanStack reports it.'}
       </p>
     )
   }
@@ -679,6 +924,11 @@ function CacheList({
             >
               {event.status}
             </span>
+            <span className="w-16 shrink-0 text-right">
+              {event.durationMs !== undefined && (
+                <Duration ms={event.durationMs} className="text-[0.625rem]" />
+              )}
+            </span>
             <span className="w-20 shrink-0 text-right font-mono text-[0.625rem] tabular-nums text-muted-foreground">
               {formatClock(event.at)}
             </span>
@@ -705,8 +955,11 @@ function CacheInspector({ event }: { event: CacheEvent | null }): React.JSX.Elem
           {event.kind}
         </KindBadge>
         <span className="min-w-0 flex-1 truncate font-mono text-[0.8125rem]">{event.key}</span>
-        <span className="font-mono text-[0.625rem] text-muted-foreground">
-          {event.action} · {event.status}
+        <span className="flex items-center gap-1.5 font-mono text-[0.625rem] text-muted-foreground">
+          <span>
+            {event.action} · {event.status}
+          </span>
+          {event.durationMs !== undefined && <Duration ms={event.durationMs} />}
         </span>
         <button
           type="button"
@@ -736,11 +989,14 @@ export default function DebugPage(): React.JSX.Element {
   const cacheEvents = useCacheEvents()
   const [tab, setTab] = useState<Tab>('calls')
   const [filter, setFilter] = useState('')
+  const [cacheFilter, setCacheFilter] = useState('')
   const [threshold, setThreshold] = useState(0)
   const [paused, setPausedState] = useState(isPaused())
   const [selectedTraceId, setSelectedTraceId] = useState<string | null>(null)
   const [selectedSpanId, setSelectedSpanId] = useState<string | null>(null)
   const [selectedCacheId, setSelectedCacheId] = useState<string | null>(null)
+  const [pinnedTraceId, setPinnedTraceId] = useState<string | null>(null)
+  const [selectedDiffKey, setSelectedDiffKey] = useState<string | null>(null)
   const [collapsedSpans, setCollapsedSpans] = useState<Set<string>>(new Set())
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set())
   const treeRef = useRef<HTMLDivElement>(null)
@@ -867,6 +1123,45 @@ export default function DebugPage(): React.JSX.Element {
     [cacheEvents, selectedCacheId]
   )
 
+  // The pinned call is a comparison, not a selection: it stays put while the
+  // person clicks through other traces. A trace that has aged out of the buffer
+  // simply stops comparing; the chip names what was pinned so it is never a
+  // mystery, and unpinning clears every piece of diff state.
+  const pinnedSpans = useMemo(
+    () => (pinnedTraceId ? spans.filter((span) => span.traceId === pinnedTraceId) : []),
+    [spans, pinnedTraceId]
+  )
+  const pinnedSummary = useMemo(
+    () => traces.find((trace) => trace.traceId === pinnedTraceId) ?? null,
+    [traces, pinnedTraceId]
+  )
+  const comparing =
+    pinnedTraceId !== null && pinnedTraceId !== activeTraceId && pinnedSpans.length > 0
+  const diffRows = useMemo(
+    () => (comparing ? diffSpans(pinnedSpans, allTraceSpans) : []),
+    [comparing, pinnedSpans, allTraceSpans]
+  )
+  const activeDiff = useMemo(
+    () => diffRows.find((row) => row.key === selectedDiffKey) ?? diffRows[0] ?? null,
+    [diffRows, selectedDiffKey]
+  )
+
+  const cacheNeedle = cacheFilter.trim().toLowerCase()
+  const visibleCache = useMemo(
+    () =>
+      cacheNeedle
+        ? cacheEvents.filter(
+            (event) =>
+              event.key.toLowerCase().includes(cacheNeedle) ||
+              event.action.toLowerCase().includes(cacheNeedle)
+          )
+        : cacheEvents,
+    [cacheEvents, cacheNeedle]
+  )
+  const cacheHint = cacheNeedle
+    ? `No cache event matches "${cacheFilter.trim()}".`
+    : undefined
+
   const groupTone = activeGroup ? groupColor(activeGroup.colorIndex) : 'var(--primary)'
 
   const toggleGroup = useCallback((id: string) => {
@@ -876,6 +1171,11 @@ export default function DebugPage(): React.JSX.Element {
       else next.add(id)
       return next
     })
+  }, [])
+
+  const unpin = useCallback(() => {
+    setPinnedTraceId(null)
+    setSelectedDiffKey(null)
   }, [])
 
   const toggleSpan = useCallback((id: string) => {
@@ -959,31 +1259,37 @@ export default function DebugPage(): React.JSX.Element {
           </TabButton>
         </div>
 
-        <input
-          value={filter}
-          onChange={(event) => setFilter(event.target.value)}
-          placeholder="Filter by screen or channel"
-          aria-label="Filter traces"
-          className="ml-auto h-7 w-56 border border-border bg-background px-2 font-mono text-[0.6875rem] outline-none placeholder:text-muted-foreground/70 focus:border-rule-strong"
-        />
+        {tab === 'calls' && (
+          <>
+            <input
+              value={filter}
+              onChange={(event) => setFilter(event.target.value)}
+              placeholder="Filter by screen or channel"
+              aria-label="Filter traces"
+              className="ml-auto h-7 w-56 border border-border bg-background px-2 font-mono text-[0.6875rem] outline-none placeholder:text-muted-foreground/70 focus:border-rule-strong"
+            />
+
+            <div
+              className="flex items-center gap-px bg-border"
+              role="group"
+              aria-label="Minimum call duration"
+            >
+              {THRESHOLDS.map((option) => (
+                <TabButton
+                  key={option.value}
+                  active={threshold === option.value}
+                  onClick={() => setThreshold(option.value)}
+                >
+                  {option.label}
+                </TabButton>
+              ))}
+            </div>
+          </>
+        )}
 
         <div
-          className="flex items-center gap-px bg-border"
-          role="group"
-          aria-label="Minimum call duration"
+          className={`${tab === 'cache' ? 'ml-auto ' : ''}flex items-center gap-2 font-mono text-[0.625rem] tabular-nums text-muted-foreground`}
         >
-          {THRESHOLDS.map((option) => (
-            <TabButton
-              key={option.value}
-              active={threshold === option.value}
-              onClick={() => setThreshold(option.value)}
-            >
-              {option.label}
-            </TabButton>
-          ))}
-        </div>
-
-        <div className="flex items-center gap-2 font-mono text-[0.625rem] tabular-nums text-muted-foreground">
           <span>
             {groups.length} group{groups.length === 1 ? '' : 's'}
           </span>
@@ -1026,6 +1332,8 @@ export default function DebugPage(): React.JSX.Element {
             setSelectedTraceId(null)
             setSelectedSpanId(null)
             setSelectedCacheId(null)
+            setPinnedTraceId(null)
+            setSelectedDiffKey(null)
           }}
           className="flex size-7 items-center justify-center border border-border text-muted-foreground transition-colors hover:border-destructive hover:text-destructive"
         >
@@ -1093,14 +1401,59 @@ export default function DebugPage(): React.JSX.Element {
               <PaneBar
                 title="Calls"
                 meta={
-                  activeTrace
-                    ? `${traceSpans.length} spans · ${formatMs(bars.total)}`
-                    : 'no call selected'
+                  comparing
+                    ? `${diffRows.length} rows · pinned vs selected`
+                    : activeTrace
+                      ? `${traceSpans.length} spans · ${formatMs(bars.total)}`
+                      : 'no call selected'
                 }
               >
-                <span className="flex items-center gap-1 text-[0.625rem] text-muted-foreground">
-                  ↑↓ move · ←→ collapse
-                </span>
+                {pinnedTraceId ? (
+                  <span
+                    aria-label={`Pinned ${pinnedSummary?.name ?? 'trace'}`}
+                    className="flex min-w-0 items-center gap-1 font-mono text-[0.625rem] text-muted-foreground"
+                  >
+                    <Pin className="size-3 shrink-0" strokeWidth={1.75} />
+                    <span className="max-w-[12rem] truncate">
+                      {pinnedSummary
+                        ? `${formatClock(pinnedSummary.startedAt)} · ${pinnedSummary.name}`
+                        : 'pinned call left the buffer'}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label="Unpin trace"
+                      onClick={unpin}
+                      className="ml-0.5 shrink-0 text-muted-foreground transition-colors hover:text-foreground"
+                    >
+                      <X className="size-3" strokeWidth={2} />
+                    </button>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    aria-label="Pin this call"
+                    disabled={!activeTraceId}
+                    onClick={() => {
+                      if (!activeTraceId) return
+                      setPinnedTraceId(activeTraceId)
+                      setSelectedDiffKey(null)
+                    }}
+                    className="flex items-center gap-1 text-[0.625rem] text-muted-foreground transition-colors enabled:hover:text-foreground disabled:opacity-40"
+                  >
+                    <Pin className="size-3" strokeWidth={1.75} />
+                    Pin
+                  </button>
+                )}
+                {!comparing && pinnedTraceId !== null && pinnedTraceId === activeTraceId && (
+                  <span className="whitespace-nowrap text-[0.625rem] text-muted-foreground">
+                    select another call to compare
+                  </span>
+                )}
+                {!comparing && (
+                  <span className="flex items-center gap-1 text-[0.625rem] text-muted-foreground">
+                    ↑↓ move · ←→ collapse
+                  </span>
+                )}
               </PaneBar>
 
               {traceSpans.length > 0 && (
@@ -1125,32 +1478,43 @@ export default function DebugPage(): React.JSX.Element {
                       />
                     ))}
                   </div>
+                  <TimeAxis total={bars.total} />
                 </div>
               )}
 
-              <div
-                ref={treeRef}
-                tabIndex={0}
-                role="presentation"
-                onKeyDown={onTreeKeyDown}
-                className="min-h-0 flex-1 overflow-auto outline-none focus-visible:ring-1 focus-visible:ring-ring"
-              >
-                {rows.length > 0 ? (
-                  <SpanRows
-                    rows={rows}
-                    selectedId={activeSpanId}
-                    onSelect={setSelectedSpanId}
-                    collapsed={collapsedSpans}
-                    onToggle={toggleSpan}
-                    total={total}
-                    groupTone={groupTone}
+              {comparing ? (
+                <div className="min-h-0 flex-1 overflow-auto">
+                  <DiffRows
+                    rows={diffRows}
+                    selectedKey={activeDiff?.key ?? null}
+                    onSelect={setSelectedDiffKey}
                   />
-                ) : (
-                  <p className="px-3 py-6 text-[0.75rem] text-muted-foreground">
-                    Select a call in the sidebar to see its spans.
-                  </p>
-                )}
-              </div>
+                </div>
+              ) : (
+                <div
+                  ref={treeRef}
+                  tabIndex={0}
+                  role="presentation"
+                  onKeyDown={onTreeKeyDown}
+                  className="min-h-0 flex-1 overflow-auto outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                >
+                  {rows.length > 0 ? (
+                    <SpanRows
+                      rows={rows}
+                      selectedId={activeSpanId}
+                      onSelect={setSelectedSpanId}
+                      collapsed={collapsedSpans}
+                      onToggle={toggleSpan}
+                      total={total}
+                      groupTone={groupTone}
+                    />
+                  ) : (
+                    <p className="px-3 py-6 text-[0.75rem] text-muted-foreground">
+                      Select a call in the sidebar to see its spans.
+                    </p>
+                  )}
+                </div>
+              )}
             </section>
           </div>
 
@@ -1168,24 +1532,44 @@ export default function DebugPage(): React.JSX.Element {
             className="flex shrink-0 flex-col border-t border-border"
             style={{ height: inspectorHeight }}
           >
-            <SpanInspector
-              key={selectedNode?.id ?? 'empty'}
-              node={selectedNode}
-              ancestors={ancestors}
-              traceSpans={allTraceSpans}
-              onSelect={setSelectedSpanId}
-            />
+            {comparing ? (
+              <DiffInspector row={activeDiff} />
+            ) : (
+              <SpanInspector
+                key={selectedNode?.id ?? 'empty'}
+                node={selectedNode}
+                ancestors={ancestors}
+                traceSpans={allTraceSpans}
+                onSelect={setSelectedSpanId}
+              />
+            )}
           </div>
         </div>
       ) : (
         <div className="flex min-h-0 flex-1">
           <div className="flex min-w-0 flex-1 flex-col border-r border-border">
-            <PaneBar title="Query and mutation cache" meta={`${cacheEvents.length}`} />
+            <PaneBar
+              title="Query and mutation cache"
+              meta={
+                visibleCache.length === cacheEvents.length
+                  ? `${cacheEvents.length}`
+                  : `${visibleCache.length}/${cacheEvents.length}`
+              }
+            >
+              <input
+                value={cacheFilter}
+                onChange={(event) => setCacheFilter(event.target.value)}
+                placeholder="Filter by key or action"
+                aria-label="Filter cache events"
+                className="h-6 w-52 border border-border bg-background px-2 font-mono text-[0.6875rem] outline-none placeholder:text-muted-foreground/70 focus:border-rule-strong"
+              />
+            </PaneBar>
             <div className="min-h-0 flex-1 overflow-auto">
               <CacheList
-                events={cacheEvents}
+                events={visibleCache}
                 selectedId={selectedCacheId}
                 onSelect={setSelectedCacheId}
+                hint={cacheHint}
               />
             </div>
           </div>
