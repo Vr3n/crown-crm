@@ -307,6 +307,94 @@ pub fn recent() -> Value {
     json!({ "spans": spans, "cache": cache })
 }
 
+/// One trace lifted out of the ring, ready to be written as a trace file.
+pub struct TraceExport {
+    /// The JSONL: the same header and line shape the day file uses, so the CLI,
+    /// the MCP server and the window's own reader take it unchanged.
+    pub text: String,
+    /// The renderer call that names the trace, for the save dialog's title.
+    pub channel: String,
+    /// Epoch ms of the trace's earliest span, for the default file name.
+    pub started_at: i64,
+}
+
+/// Builds a trace file for one trace from the ring, not from the day file.
+///
+/// The ring is what the window is showing, and a trace that started before
+/// midnight lives in two day files. The mode follows the durable file's, so a
+/// machine keeping shapes on disk cannot leak values through an export.
+pub fn export_trace(trace_id: &str) -> Result<TraceExport, String> {
+    let mut spans: Vec<Value> = RECENT_SPANS
+        .lock()
+        .map_err(|_| "The trace buffer is unavailable".to_string())?
+        .iter()
+        .filter(|record| record.get("traceId").and_then(Value::as_str) == Some(trace_id))
+        .cloned()
+        .collect();
+    if spans.is_empty() {
+        return Err(format!("Trace {trace_id} is no longer in the buffer"));
+    }
+    spans.sort_by_key(|record| started_at(record));
+
+    let text = export_text(trace_id, &spans, current_mode())?;
+    let channel = channel_of(&spans);
+    let started_at = started_at(&spans[0]);
+    Ok(TraceExport { text, channel, started_at })
+}
+
+/// The file body: one header naming the mode, then the trace's spans. Split out
+/// from the ring lookup so the text can be checked without the global buffer.
+fn export_text(trace_id: &str, spans: &[Value], mode: TraceMode) -> Result<String, String> {
+    let header = json!({
+        "type": "header",
+        "format": TRACE_FORMAT,
+        "mode": mode.label(),
+        "at": now_ms(),
+        "traceId": trace_id,
+        "channel": channel_of(spans),
+    });
+
+    let mut text = String::new();
+    for record in std::iter::once(header).chain(spans.iter().map(|span| match mode {
+        TraceMode::Full => span.clone(),
+        TraceMode::Shapes => redact_record(span),
+    })) {
+        let line = serde_json::to_string(&record).map_err(|err| err.to_string())?;
+        text.push_str(&line);
+        text.push('\n');
+    }
+    Ok(text)
+}
+
+fn started_at(record: &Value) -> i64 {
+    record.get("startedAt").and_then(Value::as_i64).unwrap_or(0)
+}
+
+/// The renderer call the window names the trace after. A work span opens
+/// beneath it and carries a query key, which is not what the trace is called.
+fn channel_of(spans: &[Value]) -> String {
+    let named = spans.iter().find(|record| {
+        record.get("side").and_then(Value::as_str) == Some("renderer")
+            && record.get("kind").and_then(Value::as_str) != Some("query")
+    });
+    named
+        .or_else(|| spans.first())
+        .and_then(|record| record.get("name").and_then(Value::as_str))
+        .unwrap_or("trace")
+        .to_string()
+}
+
+/// The mode the durable file is using. An export follows it, so a machine that
+/// keeps shapes on disk cannot hand out values through the export button. A
+/// store that was never initialised (a unit test) is a full-payload one.
+fn current_mode() -> TraceMode {
+    WRITER
+        .get()
+        .and_then(|writer| writer.lock().ok())
+        .map(|writer| writer.mode)
+        .unwrap_or(TraceMode::Full)
+}
+
 /// Points the connection's profile callback at `on_sql`.
 pub fn trace_connection(conn: &mut rusqlite::Connection) {
     use rusqlite::trace::{TraceEvent, TraceEventCodes};
@@ -984,6 +1072,91 @@ mod tests {
             "one header per run, not per line"
         );
         assert!(!text_of(&dir).contains("Acme"), "the file holds shapes only");
+    }
+
+    /// Issue 51: a trace lifted out of the ring is a file a reader takes away.
+    /// It holds exactly one trace, and the header says what the payloads are.
+    #[test]
+    fn exports_one_trace_as_a_file_a_reader_can_load() {
+        let spans = vec![
+            json!({
+                "id": "r1", "traceId": "trace-a", "parentId": null, "side": "renderer",
+                "kind": "rpc", "name": "accounts:groups", "startedAt": 1_000,
+                "durationMs": 12, "status": "ok", "input": { "args": [{}] },
+                "output": [{ "id": 1, "name": "Assets" }], "error": null
+            }),
+            json!({
+                "id": "s1", "traceId": "trace-a", "parentId": "r1", "side": "backend",
+                "kind": "sql", "name": "SELECT id FROM account_groups", "startedAt": 1_001,
+                "durationMs": 0.4, "status": "ok",
+                "input": { "sql": "SELECT id FROM account_groups" }, "output": null, "error": null
+            }),
+            json!({
+                "id": "r2", "traceId": "trace-b", "parentId": null, "side": "renderer",
+                "kind": "rpc", "name": "units:list", "startedAt": 1_100,
+                "durationMs": 3, "status": "ok", "input": null, "output": null, "error": null
+            })
+        ];
+
+        let text = export_text("trace-a", &spans[..2], TraceMode::Full).expect("export");
+        let records: Vec<Value> = text
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("one json record per line"))
+            .collect();
+
+        assert_eq!(records.len(), 3, "the header and the trace's two spans");
+        assert_eq!(records[0]["type"], "header");
+        assert_eq!(records[0]["format"], TRACE_FORMAT);
+        assert_eq!(records[0]["mode"], "full");
+        assert_eq!(records[0]["traceId"], "trace-a");
+        assert_eq!(records[0]["channel"], "accounts:groups");
+        assert_eq!(records[1]["id"], "r1");
+        assert_eq!(records[1]["output"][0]["name"], "Assets", "an export keeps values");
+        assert_eq!(records[2]["parentId"], "r1", "the tree still nests");
+        assert!(!text.contains("units:list"), "a second trace stays out");
+    }
+
+    /// The mode belongs to the durable file, so an export cannot hand out what a
+    /// shapes machine deliberately withheld.
+    #[test]
+    fn an_export_follows_the_shapes_mode() {
+        let spans = vec![json!({
+            "id": "r1", "traceId": "trace-a", "parentId": null, "side": "renderer",
+            "kind": "rpc", "name": "parties:list", "startedAt": 1_000,
+            "durationMs": 12, "status": "ok",
+            "input": { "args": [{ "gstin": "27ABCDE1234F1Z5" }] },
+            "output": [{ "name": "Acme Traders" }], "error": null
+        })];
+
+        let text = export_text("trace-a", &spans, TraceMode::Shapes).expect("export");
+        assert!(!text.contains("Acme"), "a shapes machine exports shapes");
+        assert!(!text.contains("27ABCDE1234F1Z5"));
+        assert!(text.contains("\"mode\":\"shapes\""), "the header says so");
+        assert!(text.contains("\"name\":\"parties:list\""), "structure survives");
+    }
+
+    /// The command exports from the ring, because the ring is what the window is
+    /// showing and a trace can straddle a midnight rotation.
+    #[test]
+    fn exports_the_trace_the_ring_is_holding_by_id() {
+        for record in [
+            json!({ "id": "ring1", "traceId": "ring-a", "parentId": null, "side": "renderer",
+                    "kind": "rpc", "name": "accounts:groups", "startedAt": 5,
+                    "durationMs": 1, "status": "ok", "input": null, "output": null, "error": null }),
+            json!({ "id": "ring2", "traceId": "ring-b", "parentId": null, "side": "renderer",
+                    "kind": "rpc", "name": "units:list", "startedAt": 9,
+                    "durationMs": 1, "status": "ok", "input": null, "output": null, "error": null }),
+        ] {
+            publish(record);
+        }
+
+        let exported = export_trace("ring-a").expect("trace is in the ring");
+        assert!(exported.text.contains("ring-a"));
+        assert!(!exported.text.contains("ring-b"));
+        assert_eq!(exported.channel, "accounts:groups");
+        assert_eq!(exported.started_at, 5);
+
+        assert!(export_trace("ring-gone").is_err(), "a trace that aged out is an error");
     }
 
     #[test]

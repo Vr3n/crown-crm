@@ -1,5 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, ChevronRight, Copy, Database, Pause, Pin, Play, Trash2, X } from 'lucide-react'
+import {
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  Database,
+  Download,
+  Pause,
+  Pin,
+  Play,
+  Trash2,
+  X
+} from 'lucide-react'
+import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import {
   buildTree,
@@ -50,6 +62,9 @@ import { connectDebugStream } from './subscribe'
 
 type Tab = 'calls' | 'cache'
 type InspectorTab = 'input' | 'output' | 'stack' | 'sql'
+
+/** Where the last export went, so the header can name the file. */
+type ExportedFile = { path: string; name: string }
 
 /**
  * Hiding the fast work.
@@ -997,6 +1012,8 @@ export default function DebugPage(): React.JSX.Element {
   const [selectedCacheId, setSelectedCacheId] = useState<string | null>(null)
   const [pinnedTraceId, setPinnedTraceId] = useState<string | null>(null)
   const [selectedDiffKey, setSelectedDiffKey] = useState<string | null>(null)
+  const [exportedFile, setExportedFile] = useState<ExportedFile | null>(null)
+  const [exportError, setExportError] = useState<string | null>(null)
   const [collapsedSpans, setCollapsedSpans] = useState<Set<string>>(new Set())
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set())
   const treeRef = useRef<HTMLDivElement>(null)
@@ -1225,6 +1242,22 @@ export default function DebugPage(): React.JSX.Element {
   const activeTrace: TraceSummary | null =
     traces.find((trace) => trace.traceId === activeTraceId) ?? null
 
+  // Export is a deliberate share of what is on screen: the command writes the
+  // ring's copy of this call through the native save dialog, so a colleague can
+  // load the exact capture. A cancelled dialog changed nothing, so it says
+  // nothing.
+  const exportTrace = useCallback(async () => {
+    if (!activeTraceId) return
+    setExportedFile(null)
+    setExportError(null)
+    try {
+      const path = await invoke<string | null>('debug_export_trace', { traceId: activeTraceId })
+      if (path) setExportedFile({ path, name: path.split(/[\\/]/).pop() ?? path })
+    } catch (error) {
+      setExportError(error instanceof Error ? error.message : String(error))
+    }
+  }, [activeTraceId])
+
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
       <header className="flex h-11 shrink-0 items-center gap-3 border-b border-border bg-card px-4">
@@ -1308,6 +1341,29 @@ export default function DebugPage(): React.JSX.Element {
           )}
         </div>
 
+        <button
+          type="button"
+          disabled={!activeTraceId}
+          onClick={() => void exportTrace()}
+          aria-label="Export this call as a trace file"
+          className="flex h-7 items-center gap-1.5 border border-border px-2 text-[0.6875rem] text-muted-foreground transition-colors enabled:hover:border-rule-strong enabled:hover:text-foreground disabled:opacity-40"
+        >
+          <Download className="size-3.5" strokeWidth={1.75} />
+          Export
+        </button>
+        {exportedFile && (
+          <span
+            title={exportedFile.path}
+            className="max-w-[16rem] truncate text-[0.625rem] text-success"
+          >
+            Saved {exportedFile.name}
+          </span>
+        )}
+        {exportError && (
+          <span role="alert" className="max-w-[16rem] truncate text-[0.625rem] text-destructive">
+            {exportError}
+          </span>
+        )}
         <button
           type="button"
           aria-label={paused ? 'Resume capture' : 'Pause capture'}

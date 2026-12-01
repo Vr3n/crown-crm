@@ -559,6 +559,7 @@ describe('debugger page', () => {
   beforeEach(() => {
     clearDebug()
     setPaused(false)
+    vi.mocked(invoke).mockClear()
   })
 
   afterEach(() => {
@@ -884,5 +885,47 @@ describe('debugger page', () => {
     expect(screen.queryByRole('tree', { name: 'Span diff' })).not.toBeInTheDocument()
     expect(screen.getByRole('tree', { name: 'Spans' })).toBeInTheDocument()
     expect(screen.queryByLabelText(/Pinned accounts:groups/)).not.toBeInTheDocument()
+  })
+
+  it('exports the selected call and names the file it wrote', async () => {
+    const user = userEvent.setup()
+    for (const entry of [CALL, COMMAND, STATEMENT]) addSpan(entry)
+    const written = 'C:\\traces\\debug-2026-12-01.jsonl'
+    vi.mocked(invoke).mockResolvedValueOnce(written)
+    renderPage()
+    await screen.findByRole('tree', { name: 'Spans' })
+
+    await user.click(screen.getByLabelText('Export this call as a trace file'))
+
+    expect(invoke).toHaveBeenCalledWith('debug_export_trace', { traceId: 'trace-a' })
+    const saved = await screen.findByText('Saved debug-2026-12-01.jsonl')
+    expect(saved).toHaveAttribute('title', written)
+  })
+
+  it('writes nothing and says nothing when the save dialog is cancelled', async () => {
+    const user = userEvent.setup()
+    for (const entry of [CALL, COMMAND, STATEMENT]) addSpan(entry)
+    vi.mocked(invoke).mockResolvedValueOnce(null)
+    renderPage()
+    await screen.findByRole('tree', { name: 'Spans' })
+
+    await user.click(screen.getByLabelText('Export this call as a trace file'))
+
+    expect(invoke).toHaveBeenCalledWith('debug_export_trace', { traceId: 'trace-a' })
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.queryByText(/^Saved /)).not.toBeInTheDocument()
+  })
+
+  it('reports a failed export instead of pretending it saved', async () => {
+    const user = userEvent.setup()
+    for (const entry of [CALL, COMMAND, STATEMENT]) addSpan(entry)
+    vi.mocked(invoke).mockRejectedValueOnce(new Error('Could not write the trace: denied'))
+    renderPage()
+    await screen.findByRole('tree', { name: 'Spans' })
+
+    await user.click(screen.getByLabelText('Export this call as a trace file'))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not write the trace: denied')
+    expect(screen.queryByText(/^Saved /)).not.toBeInTheDocument()
   })
 })

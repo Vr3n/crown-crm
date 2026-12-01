@@ -88,14 +88,18 @@ The debugger is a **separate native window**, not a route. You keep it beside
 the app while you reproduce something; it never replaces the screen you are
 trying to observe.
 
-- The window is created **hidden during setup**, before the event loop starts, and
-  `Ctrl+Shift+D` / the bug icon only shows and focuses it. This matters: a webview
-  created from a command *after* the loop is running is built successfully but
-  never navigates, which reads as a blank white window. Creating it at setup is
-  the path Tauri documents for extra windows, and it makes opening instant.
-- Closing the window hides it (`CloseRequested` → `prevent_close` + `hide`), so
-  it can be reopened for the life of the process. It costs one idle webview in
-  a debug build; that is the trade for instant, reliable opening.
+- The window is created **on the first open**, by the `open_debug_window`
+  command, which builds it and then shows it. A debug run that never opens the
+  debugger owns no webview at all.
+- Creating it after the event loop has started **does navigate** in this build.
+  The old startup window existed because an earlier run saw a lazily created
+  webview that never loaded; that did not reproduce. The measured open logs
+  `window.create` at `16:36:59.829`, `window.load phase=started` at
+  `16:37:00.124` and `phase=finished` at `16:37:00.657`, and the page had
+  rendered its backfilled traces well inside the second.
+- Closing it **destroys** it: `CloseRequested` is not intercepted. The next open
+  builds a fresh window, which mounts, subscribes and then backfills from
+  `debug_recent`, so it shows the ring as it stands at that moment.
 - It loads `debug.html`, a second HTML entry that mounts only the debugger: no
   router, no session, no query client. It therefore cannot render the product,
   and cannot make an RPC that pollutes the traces it is showing.
@@ -105,6 +109,33 @@ trying to observe.
 - `debug.html` installs a small error trap. If the window ever comes up blank it
   prints the exception, or "module did not mount", instead of leaving an empty
   rectangle — a debugger that fails silently is useless.
+
+### How the window was measured
+
+The window is created after the event loop starts, so the evidence had to come
+from outside the app. The app was built with `cargo build` and started directly
+(not through `tauri dev`, whose file watcher restarts it whenever a source file
+changes), with `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port`
+and a scratch `CROWN_BOOKS_USER_DATA`. The opener was then invoked from the main
+window over the DevTools protocol:
+
+```js
+await window.__TAURI_INTERNALS__.invoke('open_debug_window')
+```
+
+Three things were read after each open: the `module:"debug"` lines in
+`<data dir>\logs\app-*.jsonl`, the page targets in `/json/list` (a second target
+at `debug.html` means a second webview exists), and `document.body.innerText` in
+that target, which is what proves the page rendered rather than merely loaded.
+
+Closing used `WM_CLOSE`, the same message the title-bar X sends. Afterwards the
+window was gone from the OS window list, its page target was gone, and the app
+window was still there and still answering, which is what "destroys rather than
+hides" means.
+
+The two fallbacks the issue listed were not needed. `about:blank` followed by
+`webview.navigate`, and a dev-only `tauri dev --config` overlay, both exist to
+work around a window that never loads. This one loads.
 
 ### How the two windows share data
 
@@ -134,10 +165,10 @@ Four independent gates, each verified:
 1. **Debugger entry** - `debug.html` is a Vite build input only when
    `CROWN_DEBUGGER=1`, so the default and every release build emit only
    `index.html`. There is no page to load in a release.
-2. **Window opener** — `open_debug_window`, `debug_record`, `debug_cache`,
-   `debug_recent` and `create_debug_window` are all `#[cfg(debug_assertions)]`,
-   and the commands are only registered in the debug command table. A release
-   binary creates no second window and has no route to the trace store.
+2. **Window opener** — `open_debug_window`, `debug_export_trace`, `debug_record`,
+   `debug_cache` and `debug_recent` are all `#[cfg(debug_assertions)]`, and the
+   commands are only registered in the debug command table. A release binary
+   creates no second window and has no route to the trace store.
 3. **App-side trigger** — the shortcut and the top-bar button are behind
    `import.meta.env.DEV`; the opener module is a dynamic import inside that
    branch, so it is dropped from the bundle.
@@ -158,8 +189,8 @@ window. `npm run debug -- doctor` prints an empty folder and says why.
 
 ## 6. The view
 
-`Ctrl+Shift+D`, or the bug icon in the top bar. `Close` in the window's top-left
-hides it; the app keeps running.
+`Ctrl+Shift+D`, or the bug icon in the top bar. Closing the window destroys it;
+the app keeps running, and the next open backfills what it recorded meanwhile.
 
 ### Groups, not a wall of calls
 
@@ -309,6 +340,33 @@ The page reads from an external store (`debug/store.ts`) with a bounded buffer o
 The file is the durable record; the buffer is only what the window can show.
 `Pause` stops recording without losing what is already on screen.
 
+### Exporting a call
+
+`Export` in the header writes the selected call to a file. The file is the same
+JSONL the day file holds: one header line naming the mode, then that trace's
+spans, so the CLI and the MCP server read it with no changes:
+
+```bash
+npm run debug -- trace 7e0c7e14-b760-455d-b56f-1cd077f6774f --dir C:\Users\me\Desktop\trace
+```
+
+- The trace comes out of the in-memory ring, not the day file. The ring is what
+  the window is showing, and a trace that started before midnight lives in two
+  day files.
+- The path comes from the native save dialog and the write happens in Rust, so
+  the renderer never chooses a path. Cancelling the dialog writes nothing and
+  shows nothing, because nothing happened.
+- The default name is `debug-YYYY-MM-DD.jsonl`, dated from the trace's first
+  span. The CLI only reads files with that shape
+  (`isTraceFileName` in `scripts/lib/debug-core.mjs`), so a name carrying the
+  channel, like `accounts-groups-2026-12-01T19-42-56.jsonl`, would be skipped by
+  `--dir`. The channel and the clock go in the dialog title and in the file's
+  header instead (`channel`, `traceId`), where a folder of exports stays
+  readable.
+- The mode follows the file's mode: `CROWN_BOOKS_DEBUG_TRACE=shapes` exports
+  shapes. A machine that keeps values off disk must not hand them out through a
+  button. The header line says which mode the file holds.
+
 ## 7. For agents
 
 ### MCP server
@@ -357,12 +415,17 @@ npm run debug -- doctor
 Options: `--dir`, `--dev`, `--release`, `--since 10m`, `--channel`,
 `--kind rpc|sql|query`, `--limit`, `--json`, `--payloads`.
 
+A trace exported from the window (see section 6) is written as
+`debug-YYYY-MM-DD.jsonl`, so point `--dir` at the folder it was saved in:
+`npm run debug -- trace <traceId> --dir <folder>`. The MCP server reads the same
+file the same way.
+
 ## 8. Files
 
 | File | Role |
 |---|---|
 | `src-tauri/src/debug/mod.rs` | Chooses `live` or `off` by build profile. |
-| `src-tauri/src/debug/live.rs` | Span stack, ring buffer, JSONL writer, event emitter, SQL hook. |
+| `src-tauri/src/debug/live.rs` | Span stack, ring buffer, JSONL writer, event emitter, SQL hook, trace export. |
 | `src-tauri/src/debug/off.rs` | No-op surface for release builds. |
 | `src/renderer/debug.html` | Entry for the debugger window. A build input only when `CROWN_DEBUGGER=1`. |
 | `src/renderer/src/debug/debug-main.tsx` | Mounts the debugger alone. |
@@ -398,14 +461,17 @@ debug build uses `%APPDATA%\Crown Books Dev`, an installed release
   shapes mode keeps structure and redacts party names, GSTINs, addresses,
   amounts, SQL literals and error messages, and redacts an unknown field by
   default; the file header records the mode; cache lines are bucketed per key and
-  capped.
+  capped; an export holds one header plus that trace's spans and nothing from a
+  neighbouring trace, reads the trace out of the ring by id, and follows the
+  shapes mode.
 - `src-tauri/src/lib.rs` - the debug window loads the bundled page in a packaged
   build even when `devUrl` is present, which is the reported bug as a test.
 - `tests/renderer/debug-page.test.tsx` - the model groups and nests spans, and
   the rendered page lists a trace, opens its tree, shows the payload table and
   raw JSON, drills into a statement, shows a JS stack, filters, pauses, nests a
   query above the call through a real `QueryClient`, diffs two pinned traces,
-  and filters the Cache tab.
+  filters the Cache tab, exports the selected call and names the file, and stays
+  silent when the save dialog is cancelled.
 - `tests/shared/debug-core.test.ts` - the CLI parser and projections, including a
   span whose parent is missing (kept as a root, never dropped), the header and
   per-line payload mode, cache lines staying out of the span list, and the cache
@@ -419,11 +485,20 @@ debug build uses `%APPDATA%\Crown Books Dev`, an installed release
   the page and Tauri embeds it. The choice is made by `tauri::is_dev()`, not by
   whether `devUrl` exists, because a packaged build embeds that config too. A
   release build emits no page and creates no window.
-- **The debugger window is created at startup, hidden.** It costs one idle
-  webview per debug run. In exchange, opening is instant and reliable, and the
-  page has already backfilled the trace ring by the time you look at it. Issue
-  #46 tests whether that can be made lazy; the premise is untested on Tauri
-  2.12.5.
+- **The debugger window is created on first open, and closing destroys it.**
+  Issue #46 asked whether the window could be created lazily. It can: the
+  window built by `open_debug_window` navigates and renders in well under a
+  second, measured in section 4. A debug run that never opens the debugger now
+  owns no webview, and reopening after a close builds a fresh window that
+  backfills the ring as it stands. The two fallbacks the issue listed,
+  `about:blank` plus `navigate` and a dev-only config overlay, were not needed:
+  the first window is created after the event loop starts and still loads.
+- **The window's own `Close` button does nothing in the debug window.** It calls
+  `getCurrentWindow().close()`, and the capability set behind `core:default`
+  does not include `core:window:allow-close`, so the call is rejected with
+  "window.close not allowed" and the page swallows it. The title-bar X closes the
+  window and destroys it. The fix is one permission in
+  `src-tauri/capabilities/default.json`, which is outside the debugger module.
 - **A work span attaches only during the synchronous prefix.** A query or
   mutation opens a span, and the RPC bridge takes it as the parent while the
   wrapped function runs synchronously. Browsers have no `AsyncLocalStorage`, so a

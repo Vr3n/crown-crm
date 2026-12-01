@@ -155,21 +155,115 @@ fn debug_recent() -> Value {
     debug::recent()
 }
 
-/// Opens the debugger window, or focuses the one created at startup.
+/// Writes the selected trace to a file the person picks, as the same JSONL the
+/// day file holds, so `npm run debug -- trace <id> --dir <folder>` and the MCP
+/// server read it unchanged.
 ///
-/// The window itself is built in `create_debug_window` during setup rather than
-/// here: a webview created before the event loop starts is the documented path,
-/// and a window created later does not navigate. Closing it hides it instead of
-/// destroying it, so it can be reopened for the life of the process.
+/// The trace comes from the in-memory ring, which is what the window is showing;
+/// a trace that started before midnight lives in two day files. A cancelled
+/// dialog writes nothing and is not an error, which is why the result is
+/// `Option` rather than a failure.
 #[cfg(debug_assertions)]
 #[tauri::command]
-fn open_debug_window(app: tauri::AppHandle) -> Result<(), String> {
+async fn debug_export_trace(
+    app: tauri::AppHandle,
+    trace_id: String,
+) -> Result<Option<String>, String> {
+    use chrono::TimeZone;
+    use tauri_plugin_dialog::DialogExt;
+
+    let export = debug::export_trace(&trace_id)?;
+    let started = chrono::Local
+        .timestamp_millis_opt(export.started_at)
+        .single()
+        .unwrap_or_else(chrono::Local::now);
+    // The CLI only reads files named `debug-YYYY-MM-DD.jsonl`, so the default
+    // name keeps that shape. The channel and the time, which the issue wanted in
+    // the name, go in the dialog title and the file's own header line.
+    let title = format!("Export {} · {}", export.channel, started.format("%Y-%m-%d %H:%M:%S"));
+    let file_name = format!("debug-{}.jsonl", started.format("%Y-%m-%d"));
+
+    let Some(picked) = app
+        .dialog()
+        .file()
+        .set_title(title)
+        .set_file_name(file_name)
+        .add_filter("Trace file", &["jsonl"])
+        .blocking_save_file()
+    else {
+        return Ok(None);
+    };
+    let path = picked
+        .into_path()
+        .map_err(|err| format!("Could not use that file name: {err}"))?;
+    std::fs::write(&path, export.text)
+        .map_err(|err| format!("Could not write the trace: {err}"))?;
+    logging::info(
+        "debug",
+        "trace.export",
+        None,
+        json!({
+            "traceId": trace_id,
+            "channel": export.channel,
+            "file": path.display().to_string(),
+        }),
+    );
+    Ok(Some(path.display().to_string()))
+}
+
+/// Opens the debugger window, building it on first use.
+///
+/// Creating it here rather than during setup means a debug run that never opens
+/// the debugger owns no webview. Closing it destroys it, so the next open builds
+/// a fresh window that backfills from `debug_recent`.
+#[cfg(debug_assertions)]
+#[tauri::command]
+async fn open_debug_window(app: tauri::AppHandle) -> Result<(), String> {
     use tauri::Manager;
 
-    let Some(window) = app.get_webview_window("debug") else {
-        return Err("The debugger window was not created at startup".to_string());
-    };
-    let _ = window.unminimize();
+    if let Some(window) = app.get_webview_window("debug") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+        return Ok(());
+    }
+
+    let url = debug_window_url(app.config().build.dev_url.as_ref(), tauri::is_dev());
+    logging::info("debug", "window.create", None, json!({ "url": url.to_string() }));
+
+    let window = tauri::WebviewWindowBuilder::new(&app, "debug", url)
+        .title("Crown Books — Data flow")
+        .inner_size(1440.0, 900.0)
+        .min_inner_size(1024.0, 640.0)
+        .center()
+        .visible(false)
+        .on_page_load(|_webview, payload| {
+            // Fires twice: once when the document starts loading and once when
+            // it finishes, which is the pair this log records.
+            let phase = match payload.event() {
+                tauri::webview::PageLoadEvent::Started => "started",
+                tauri::webview::PageLoadEvent::Finished => "finished",
+            };
+            logging::info(
+                "debug",
+                "window.load",
+                None,
+                json!({ "url": payload.url().to_string(), "phase": phase }),
+            );
+        })
+        .build()
+        .map_err(|err| {
+            logging::error(
+                "debug",
+                "window.create.fail",
+                None,
+                json!({}),
+                error::codes::INTERNAL_ERROR,
+                &err.to_string(),
+            );
+            err.to_string()
+        })?;
+
     let _ = window.show();
     let _ = window.set_focus();
     Ok(())
@@ -189,48 +283,6 @@ fn debug_window_url(dev_url: Option<&tauri::Url>, served_by_dev_server: bool) ->
         }
         _ => tauri::WebviewUrl::App("debug.html".into()),
     }
-}
-
-/// Builds the debugger window hidden, at startup, so opening it is instant and
-/// uses the same window path as the app.
-#[cfg(debug_assertions)]
-fn create_debug_window(app: &tauri::AppHandle) -> tauri::Result<()> {
-    use tauri::Manager;
-
-    if app.get_webview_window("debug").is_some() {
-        return Ok(());
-    }
-
-    let url = debug_window_url(app.config().build.dev_url.as_ref(), tauri::is_dev());
-    logging::info("debug", "window.create", None, json!({ "url": url.to_string() }));
-
-    let window = tauri::WebviewWindowBuilder::new(app, "debug", url)
-        .title("Crown Books — Data flow")
-        .inner_size(1440.0, 900.0)
-        .min_inner_size(1024.0, 640.0)
-        .center()
-        .visible(false)
-        .on_page_load(|_webview, payload| {
-            logging::info(
-                "debug",
-                "window.load",
-                None,
-                json!({ "url": payload.url().to_string() }),
-            );
-        })
-        .build()?;
-
-    // Closing hides rather than destroys, so the window can be reopened for the
-    // life of the process.
-    let handle = window.clone();
-    window.on_window_event(move |event| {
-        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-            api.prevent_close();
-            let _ = handle.hide();
-        }
-    });
-
-    Ok(())
 }
 
 /// Best-effort text from a panic payload, for the log line.
@@ -337,17 +389,6 @@ pub fn run() {
         .manage(app_state)
         .setup(move |app| {
             debug::init(&logs_dir, app.handle().clone());
-            #[cfg(debug_assertions)]
-            if let Err(err) = create_debug_window(app.handle()) {
-                logging::error(
-                    "debug",
-                    "window.create.fail",
-                    None,
-                    json!({}),
-                    error::codes::INTERNAL_ERROR,
-                    &err.to_string(),
-                );
-            }
             Ok(())
         })
         .invoke_handler(invoke_handler())
@@ -365,6 +406,7 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + 
         debug_record,
         debug_cache,
         debug_recent,
+        debug_export_trace,
         open_debug_window
     ]
 }
