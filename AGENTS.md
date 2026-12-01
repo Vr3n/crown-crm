@@ -67,12 +67,14 @@ release builds.
 npm run debug                          # recent traces
 npm run debug -- trace <traceId>       # call tree with raw input and output
 npm run debug -- sql <traceId>         # the statements a call ran
+npm run debug -- cache <traceId>       # cache events during that trace
 npm run debug -- errors                # failing traces
 npm run debug -- doctor                # where the trace files are
 ```
 
 In the app: `Ctrl+Shift+D`, or the bug icon in the top bar. It opens in its own
 window so you can watch it beside the screen you are reproducing on. Traces are
-`<data dir>\logs\debug-YYYY-MM-DD.jsonl`. An MCP server
+`<data dir>\logs\debug-YYYY-MM-DD.jsonl`. Set `CROWN_BOOKS_DEBUG_TRACE=shapes` to
+keep structure and types instead of values in that file. An MCP server
 (`scripts/debug-mcp.mjs`) exposes the same data as tools. See
 `docs/30-data-flow-debugger.md`.

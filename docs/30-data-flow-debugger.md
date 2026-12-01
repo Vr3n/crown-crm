@@ -26,8 +26,8 @@ interface SpanRecord {
   traceId: string       // the operation; one renderer call
   parentId: string | null
   side: 'renderer' | 'backend'
-  kind: 'rpc' | 'sql'
-  name: string          // channel, or the statement for SQL
+  kind: 'rpc' | 'sql' | 'query'   // query is renderer work around a queryFn
+  name: string          // channel, the statement for SQL, or the query key
   startedAt: number     // epoch ms, so both sides share one axis
   durationMs: number
   status: 'ok' | 'error'
@@ -131,8 +131,9 @@ happens during the handshake is lost, and the store de-duplicates by span id.
 
 Four independent gates, each verified:
 
-1. **Debugger entry** — `debug.html` is not a Vite build input, so `npm run
-   build:web` emits only `index.html`. There is no page to load in a release.
+1. **Debugger entry** - `debug.html` is a Vite build input only when
+   `CROWN_DEBUGGER=1`, so the default and every release build emit only
+   `index.html`. There is no page to load in a release.
 2. **Window opener** — `open_debug_window`, `debug_record`, `debug_cache`,
    `debug_recent` and `create_debug_window` are all `#[cfg(debug_assertions)]`,
    and the commands are only registered in the debug command table. A release
@@ -294,7 +295,14 @@ and as a marker on the SQL span in the Calls tree.
 
 The **Cache** tab is the renderer data layer: every TanStack cache event with its
 key, action, status and payload. It is the React-Query-DevTools view, and it is
-where a stale-data bug usually shows up before any RPC is made.
+where a stale-data bug usually shows up before any RPC is made. It has its own
+filter and the same duration heat as the Calls tab, timed from the fetch or
+pending action to the settle.
+
+Pin a trace to compare two runs of the same screen. The diff pairs spans by depth
+and name, not by id, shows both durations and the delta in milliseconds and in
+percent, and labels a span that exists on only one side instead of counting it as
+a change. Payload differences are shown as the leaves that changed.
 
 The page reads from an external store (`debug/store.ts`) with a bounded buffer of
 4000 spans and 600 cache events, so a long session cannot grow without limit.
@@ -326,9 +334,10 @@ the same trace files. Register it with a client:
 | `debug_trace` | The full call tree with raw input and output for every span. |
 | `debug_span` | One span, raw. |
 | `debug_sql` | The statements a trace ran, with expanded parameters. |
+| `debug_cache` | Cache events during a trace, or in a time window. Association is by time, so the answer is "during", not "caused by". |
 | `debug_search` | Which traces contain a string. |
 | `debug_errors` | What failed in the last day. |
-| `debug_doctor` | Where traces come from and whether any exist. |
+| `debug_doctor` | Where traces come from, whether any exist, and which payload mode wrote them. |
 
 Every tool is read-only. The server never writes to the app's data directory.
 
@@ -339,13 +348,14 @@ npm run debug                         # recent traces
 npm run debug -- trace <traceId>      # call tree with payloads
 npm run debug -- span <spanId>        # one span, raw
 npm run debug -- sql <traceId>        # statements and timings
+npm run debug -- cache <traceId>      # cache events during that trace
 npm run debug -- search "account_groups"
 npm run debug -- errors
 npm run debug -- doctor
 ```
 
 Options: `--dir`, `--dev`, `--release`, `--since 10m`, `--channel`,
-`--kind rpc|sql`, `--limit`, `--json`, `--payloads`.
+`--kind rpc|sql|query`, `--limit`, `--json`, `--payloads`.
 
 ## 8. Files
 
@@ -354,9 +364,10 @@ Options: `--dir`, `--dev`, `--release`, `--since 10m`, `--channel`,
 | `src-tauri/src/debug/mod.rs` | Chooses `live` or `off` by build profile. |
 | `src-tauri/src/debug/live.rs` | Span stack, ring buffer, JSONL writer, event emitter, SQL hook. |
 | `src-tauri/src/debug/off.rs` | No-op surface for release builds. |
-| `src/renderer/debug.html` | Entry for the debugger window. Not a build input. |
+| `src/renderer/debug.html` | Entry for the debugger window. A build input only when `CROWN_DEBUGGER=1`. |
 | `src/renderer/src/debug/debug-main.tsx` | Mounts the debugger alone. |
-| `src/renderer/src/debug/hooks.ts` | Always-compiled seam the RPC bridge calls. |
+| `src/renderer/src/debug/hooks.ts` | Always-compiled seam the RPC bridge and the work spans call. |
+| `src/renderer/src/debug/traces.ts` | `TracedQueryClient` and `TracedMutationCache`, which open a work span per query and mutation. Dev only. |
 | `src/renderer/src/debug/capture.ts` | App-window producer: spans, stacks, cache events, batching. |
 | `src/renderer/src/debug/subscribe.ts` | Debugger-window consumer: events plus backfill. |
 | `src/renderer/src/debug/open.ts` | Opens or focuses the window. |
@@ -382,37 +393,56 @@ debug build uses `%APPDATA%\Crown Books Dev`, an installed release
 
 ## 9. Tests
 
-- `src-tauri/src/debug/live.rs` — a statement inside a span is written as its
-  child, with expanded parameters; a statement outside a span is not written.
-- `tests/renderer/debug-page.test.tsx` — the model groups and nests spans, and
-  the rendered page lists a trace, opens its tree, shows raw input, drills into a
-  statement, shows a JS stack, filters and pauses.
-- `tests/shared/debug-core.test.ts` — the CLI parser and projections, including a
-  span whose parent is missing (kept as a root, never dropped).
+- `src-tauri/src/debug/live.rs` - a statement inside a span is written as its
+  child, with expanded parameters; a statement outside a span is not written;
+  shapes mode keeps structure and redacts party names, GSTINs, addresses,
+  amounts, SQL literals and error messages, and redacts an unknown field by
+  default; the file header records the mode; cache lines are bucketed per key and
+  capped.
+- `src-tauri/src/lib.rs` - the debug window loads the bundled page in a packaged
+  build even when `devUrl` is present, which is the reported bug as a test.
+- `tests/renderer/debug-page.test.tsx` - the model groups and nests spans, and
+  the rendered page lists a trace, opens its tree, shows the payload table and
+  raw JSON, drills into a statement, shows a JS stack, filters, pauses, nests a
+  query above the call through a real `QueryClient`, diffs two pinned traces,
+  and filters the Cache tab.
+- `tests/shared/debug-core.test.ts` - the CLI parser and projections, including a
+  span whose parent is missing (kept as a root, never dropped), the header and
+  per-line payload mode, cache lines staying out of the span list, and the cache
+  window with its tail.
 
 ## 10. Limits and follow-ups
 
-- **`tauri dev` only.** The window loads `debug.html` from the Vite server. A
-  packaged debug build (`tauri build --debug`) has no `debug.html` in `dist`, so
-  the window opens blank and the error trap says why. That is acceptable: the
-  debugger is a development tool, and release builds do not create the window at
-  all.
+- **`tauri dev`, and a packaged debug build with one flag.** The window loads
+  `debug.html` from the Vite server in dev. A packaged debug build
+  (`tauri build --debug`) needs `CROWN_DEBUGGER=1` at compile time so Vite emits
+  the page and Tauri embeds it. The choice is made by `tauri::is_dev()`, not by
+  whether `devUrl` exists, because a packaged build embeds that config too. A
+  release build emits no page and creates no window.
 - **The debugger window is created at startup, hidden.** It costs one idle
   webview per debug run. In exchange, opening is instant and reliable, and the
-  page has already backfilled the trace ring by the time you look at it.
-
-- **Renderer nesting is one level.** A call's parent is the trace, not the
-  component that fired it. The JS stack covers the "who called this" question,
-  so the tree stays honest instead of inventing a hierarchy.
+  page has already backfilled the trace ring by the time you look at it. Issue
+  #46 tests whether that can be made lazy; the premise is untested on Tauri
+  2.12.5.
+- **A work span attaches only during the synchronous prefix.** A query or
+  mutation opens a span, and the RPC bridge takes it as the parent while the
+  wrapped function runs synchronously. Browsers have no `AsyncLocalStorage`, so a
+  call made after an `await` inside that function becomes a trace root. The tree
+  builder already handles an orphan, so this degrades instead of disappearing.
+  A query that is a cache hit opens no child and the span is dropped.
 - **No Rust backtraces.** Capturing one per command costs more than the work
   being measured and would distort every duration. The module dispatch chain is
   visible from the channel name.
-- **Payloads are not redacted.** That is the point — it is a debugger — but it
-  means the trace file can contain real business data. It lives in the dev data
-  directory, is not shipped, and is pruned after three days. Never point a
-  release build at a directory that holds traces from another person's data.
+- **Trace payloads are redacted on request, not by default.**
+  `CROWN_BOOKS_DEBUG_TRACE=shapes` makes the file record structure and types
+  instead of values, and redacts SQL literals in the statement text, which
+  `sqlite3_expanded_sql` inlines. The window keeps full payloads because it reads
+  the ring and the events, not the file. `route` and `stack` stay readable in
+  shapes mode, because they are navigation and source locations, and a route can
+  contain a record id. The file header records which mode wrote it.
 - **No rewind.** The view is a log of what happened, not a time-travel debugger;
   there is no state restore.
-- **Cache events are in memory only.** They are high volume and derivable, so
-  they are not written to the file. If an agent needs them, add a filtered writer
-  rather than recording every event.
+- **Cache events are bounded, not complete.** The file keeps at most one line
+  per query key per second, at most 2,000 keys and 2,000 lines per run, with no
+  payload. That is roughly 600 KB in the worst case. Mutations only would lose
+  the invalidations, which are exactly the stale-list signal.
