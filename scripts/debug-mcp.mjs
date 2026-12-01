@@ -23,20 +23,26 @@
  * Nothing is ever written; every tool is a query over files the app produced.
  */
 
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync } from 'node:fs'
 import {
+  CACHE_TAIL_MS,
+  cacheDuring,
   filterSpans,
+  formatCacheEvent,
+  formatClock,
   formatMs,
   formatTrace,
   indexTraces,
-  isTraceFileName,
-  parseTraceLines,
+  isShapesOnly,
+  payloadModes,
+  readTraceStore,
   renderTree,
   resolveTraceDir,
   statementsOf,
-  traceSpans
+  traceSpans,
+  traceWindow
 } from './lib/debug-core.mjs'
+import { parseSince } from './lib/logs-core.mjs'
 
 const argv = process.argv.slice(2)
 const dirFlag = argv.indexOf('--dir')
@@ -48,13 +54,8 @@ const dir = resolveTraceDir({
 
 const SERVER_INFO = { name: 'crown-debug', version: '1.0.0' }
 
-function readSpans() {
-  if (!existsSync(dir)) return []
-  const spans = []
-  for (const name of readdirSync(dir).filter(isTraceFileName).sort()) {
-    spans.push(...parseTraceLines(readFileSync(join(dir, name), 'utf8')))
-  }
-  return spans
+function readStore() {
+  return readTraceStore(dir)
 }
 
 function text(value) {
@@ -117,6 +118,24 @@ const TOOLS = [
     }
   },
   {
+    name: 'debug_cache',
+    title: 'Cache events during a trace or window',
+    description:
+      'TanStack Query cache events (key, action, status) that happened during a trace, or during a time window. Cache events carry no trace id, so association is by time: these happened during the window, not necessarily because of it. Payloads are not stored in the file; use debug_trace for the data that was fetched.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        traceId: { type: 'string', description: 'Trace id from debug_traces. Preferred.' },
+        since: {
+          type: 'string',
+          description: 'Window such as 10m, 2h, or an ISO timestamp. Used when traceId is absent.'
+        },
+        until: { type: 'string', description: 'End of the window as an ISO timestamp. Default now.' },
+        limit: { type: 'integer', description: 'Events to return. Default 100.' }
+      }
+    }
+  },
+  {
     name: 'debug_search',
     title: 'Search spans',
     description:
@@ -126,7 +145,7 @@ const TOOLS = [
       properties: {
         query: { type: 'string', description: 'Text to look for.' },
         since: { type: 'string' },
-        kind: { type: 'string', enum: ['rpc', 'sql'] },
+        kind: { type: 'string', enum: ['rpc', 'sql', 'query'] },
         limit: { type: 'integer' }
       },
       required: ['query']
@@ -154,7 +173,8 @@ const TOOLS = [
 ]
 
 function callTool(name, args = {}) {
-  const spans = readSpans()
+  const store = readStore()
+  const spans = store.spans
 
   if (name === 'debug_traces') {
     const rows = indexTraces(
@@ -178,14 +198,28 @@ function callTool(name, args = {}) {
       return empty(`No spans for trace ${args.traceId} in ${dir}.`)
     }
     const summary = indexTraces(spansForTrace)[0]
+    const shapes = isShapesOnly(spansForTrace)
     const body = [
       formatTrace(summary),
       '',
       renderTree(spansForTrace, { payloads: true }),
       '',
       `statements: ${summary.statements}`
-    ].join('\n')
-    return { content: text(body), structuredContent: { trace: summary, spans: spansForTrace } }
+    ]
+    if (shapes) {
+      body.push(
+        '',
+        'payloads: shapes only. Values were redacted on the way to disk, so input, output and SQL literals are structure and types. The app window still shows full payloads.'
+      )
+    }
+    return {
+      content: text(body.join('\n')),
+      structuredContent: {
+        trace: summary,
+        payloadMode: payloadModes(spansForTrace)[0] ?? null,
+        spans: spansForTrace
+      }
+    }
   }
 
   if (name === 'debug_span') {
@@ -202,6 +236,81 @@ function callTool(name, args = {}) {
         rows.map((row) => `${formatMs(row.durationMs).padStart(8)}  ${row.sql}`).join('\n\n')
       ),
       structuredContent: { statements: rows }
+    }
+  }
+
+  if (name === 'debug_cache') {
+    const limit = Number(args.limit ?? 100)
+    let window = null
+    if (args.traceId) {
+      const spansForTrace = traceSpans(spans, args.traceId)
+      if (spansForTrace.length === 0) {
+        return empty(`No spans for trace ${args.traceId} in ${dir}, so there is no window to place cache events in.`)
+      }
+      window = traceWindow(spansForTrace, args.traceId)
+    } else {
+      const from = args.since ? parseSince(args.since) : 0
+      if (!from) {
+        return empty(
+          'Give a traceId, or a since window such as 10m. Cache events have no trace id of their own, so one of the two is needed.'
+        )
+      }
+      const until = args.until ? Date.parse(args.until) : Date.now()
+      window = {
+        traceId: null,
+        startedAt: from,
+        endedAt: Number.isFinite(until) ? until : Date.now()
+      }
+    }
+
+    const tail = window.traceId ? CACHE_TAIL_MS : 0
+    const all = cacheDuring(window, store.cache, tail)
+    const events = all.length > limit ? all.slice(0, limit) : all
+    const when = window.traceId
+      ? `from ${formatClock(window.startedAt)} to ${formatClock(window.endedAt)}` +
+        (tail > 0 ? ` plus a ${tail}ms tail for the cache write that follows the call` : '')
+      : `from ${new Date(window.startedAt).toISOString()} to ${new Date(
+          window.endedAt
+        ).toISOString()}`
+    const header = [
+      window.traceId ? `trace ${window.traceId}` : 'window',
+      when,
+      `${all.length} event${all.length === 1 ? '' : 's'} during this window`
+    ].join('  ')
+    const lines = [header, '']
+    if (all.length === 0) {
+      lines.push(
+        'No cache events were recorded during this window. Cache events are written at most once per key per second, and only while the debug build is capturing.'
+      )
+    } else {
+      lines.push(...events.map(formatCacheEvent))
+      if (events.length < all.length) {
+        lines.push('', `${all.length - events.length} later events not shown (limit ${limit}).`)
+      }
+    }
+    const mode = payloadModes(
+      window.traceId ? traceSpans(spans, window.traceId) : spans
+    )[0] ?? null
+    if (mode === 'shapes') {
+      lines.push(
+        '',
+        'mode: shapes. Cache keys and payloads were redacted on write; action and status are intact.'
+      )
+    }
+    lines.push(
+      '',
+      'association: during, not caused by. Cache events carry no trace id, so they are placed by time window against the trace start and end.'
+    )
+    return {
+      content: text(lines.join('\n')),
+      structuredContent: {
+        association: 'during',
+        window,
+        tailMs: tail,
+        mode,
+        events,
+        total: all.length
+      }
     }
   }
 
@@ -230,15 +339,18 @@ function callTool(name, args = {}) {
 
   if (name === 'debug_doctor') {
     const rows = indexTraces(spans)
+    const modes = payloadModes(spans)
     const report = {
       dir,
       exists: existsSync(dir),
-      files: existsSync(dir) ? readdirSync(dir).filter(isTraceFileName).length : 0,
+      files: store.files.length,
       spans: spans.length,
       traces: rows.length,
       failed: rows.filter((trace) => trace.status === 'error').length,
+      cacheEvents: store.cache.length,
+      payloadModes: modes,
       newest: rows[0] ? formatTrace(rows[0]) : null,
-      note: 'Trace files are written by debug builds only. A release build has no capture code, so an empty folder is expected outside `npm run dev`.'
+      note: 'Trace files are written by debug builds only. A release build has no capture code, so an empty folder is expected outside `npm run dev`. A `shapes` file holds structure and types; values were redacted on write.'
     }
     return { content: text(report), structuredContent: report }
   }
@@ -268,7 +380,7 @@ function handle(message) {
       capabilities: { tools: { listChanged: false } },
       serverInfo: SERVER_INFO,
       instructions:
-        'Read-only access to Crown Books data-flow traces. Start with debug_traces, then debug_trace for the call tree, then debug_sql or debug_span for detail.'
+        'Read-only access to Crown Books data-flow traces. Start with debug_traces, then debug_trace for the call tree, then debug_sql or debug_span for detail. debug_cache places TanStack cache events by time window, so say "during", never "because of".'
     })
     return
   }

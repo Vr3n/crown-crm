@@ -6,7 +6,7 @@
 //! any repository knowing tracing exists.
 
 use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -25,6 +25,22 @@ use crate::error::AppResult;
 const MAX_RECORD_CHARS: usize = 200_000;
 const RETENTION_DAYS: usize = 3;
 
+/// Bumped when the on-disk record shape changes in a way a reader must notice.
+const TRACE_FORMAT: u32 = 1;
+
+/// Cache events go to disk at most once per key per second, and never more than
+/// this many times per run. Both bounds are what keep the file useful instead of
+/// growing with every cache tick.
+const CACHE_BUCKET_MS: i64 = 1_000;
+const MAX_CACHE_LINES: usize = 2_000;
+const MAX_CACHE_KEYS: usize = 2_000;
+const MAX_CACHE_KEY_CHARS: usize = 200;
+
+/// A shapes-mode array keeps its length and a sample of its items, so a ten
+/// thousand row result does not become ten thousand placeholders on disk.
+const MAX_SHAPE_ITEMS: usize = 8;
+const MAX_SHAPE_KEYS: usize = 200;
+
 /// What the debugger window can show. The file is the durable record; these
 /// rings are what a window opened mid-session needs to catch up.
 const MAX_RECENT_SPANS: usize = 4000;
@@ -37,10 +53,44 @@ static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
 static RECENT_SPANS: Mutex<VecDeque<Value>> = Mutex::new(VecDeque::new());
 static RECENT_CACHE: Mutex<VecDeque<Value>> = Mutex::new(VecDeque::new());
 
+/// How much of a span's payload reaches the file.
+///
+/// `Full` writes what the window shows. `Shapes` keeps the structure a reader
+/// needs to follow a call, and drops every value, so the file can sit on a
+/// machine that holds real books. The window always receives `Full`; redaction
+/// happens on the way to disk and nowhere else.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum TraceMode {
+    Full,
+    Shapes,
+}
+
+impl TraceMode {
+    /// Chosen once per run. `tauri dev` and an unset variable both mean full.
+    fn from_env() -> Self {
+        match std::env::var("CROWN_BOOKS_DEBUG_TRACE").as_deref() {
+            Ok("shapes") => Self::Shapes,
+            _ => Self::Full,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Full => "full",
+            Self::Shapes => "shapes",
+        }
+    }
+}
+
 struct Writer {
     dir: PathBuf,
     file: Option<File>,
     date: String,
+    mode: TraceMode,
+    /// Query key to the second it was last written in. Cache events are
+    /// coalesced through this, so a fetch loop cannot write a line per tick.
+    cache_seconds: HashMap<String, i64>,
+    cache_lines: usize,
 }
 
 struct Frame {
@@ -86,6 +136,10 @@ pub fn init(dir: &Path, app: tauri::AppHandle) {
 /// Prepares the trace file without a window handle. Split out so a unit test can
 /// exercise capture without a running app.
 pub fn init_writer(dir: &Path) {
+    init_writer_with(dir, TraceMode::from_env());
+}
+
+fn init_writer_with(dir: &Path, mode: TraceMode) {
     if fs::create_dir_all(dir).is_err() {
         return;
     }
@@ -93,6 +147,9 @@ pub fn init_writer(dir: &Path) {
         dir: dir.to_path_buf(),
         file: None,
         date: String::new(),
+        mode,
+        cache_seconds: HashMap::new(),
+        cache_lines: 0,
     }));
     ENABLED.store(true, Ordering::Relaxed);
     prune(dir);
@@ -215,8 +272,10 @@ pub fn record_renderer(records: Vec<Value>) {
 
 /// Renderer data-layer events (TanStack cache changes).
 ///
-/// Kept off disk — they are high volume and derivable — but held in a ring and
-/// re-emitted so the debugger window can show them live.
+/// The window gets every event with its payload. The file gets a trimmed entry
+/// (key, action, status, no data) at most once per key per second, capped per
+/// run: a cache event has no trace id, so its durable use is placing a
+/// staleness story in time, not replaying the payloads.
 pub fn record_cache(records: Vec<Value>) {
     if !ENABLED.load(Ordering::Relaxed) {
         return;
@@ -231,6 +290,7 @@ pub fn record_cache(records: Vec<Value>) {
         if let Some(app) = APP.get() {
             let _ = app.emit("debug:cache", &record);
         }
+        persist_cache(&record);
     }
 }
 
@@ -291,6 +351,280 @@ fn summarize(sql: &str) -> String {
     short
 }
 
+fn truncate(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    text.chars().take(max).collect()
+}
+
+/// The on-disk copy of a span when the mode is `shapes`.
+///
+/// The structural fields survive, because they are what a reader follows: id,
+/// parent link, trace id, channel, timing, status, source stack. Everything
+/// else is treated as a value, so a field added to a span later is redacted by
+/// default instead of being written by accident. A statement's text is the one
+/// that is easy to miss: `sqlite3_expanded_sql` inlines the bound literals, so
+/// it carries the same data the input did.
+fn redact_record(record: &Value) -> Value {
+    const STRUCTURAL: &[&str] = &[
+        "id",
+        "traceId",
+        "parentId",
+        "side",
+        "kind",
+        "name",
+        "startedAt",
+        "durationMs",
+        "status",
+        "type",
+        "format",
+        "mode",
+        "at",
+        "action",
+        "route",
+        "stack",
+    ];
+
+    let Some(map) = record.as_object() else {
+        return redact_value(record);
+    };
+    let is_sql = record.get("kind").and_then(Value::as_str) == Some("sql");
+    let mut out = serde_json::Map::new();
+
+    for (key, value) in map {
+        match key.as_str() {
+            "name" if is_sql => {
+                let summary = record
+                    .get("input")
+                    .and_then(|input| input.get("sql"))
+                    .and_then(Value::as_str)
+                    .map(|sql| summarize(&redact_sql(sql)))
+                    .unwrap_or_else(|| "[sql]".to_string());
+                out.insert(key.clone(), Value::String(summary));
+            }
+            "input" if is_sql => {
+                let sql = value.get("sql").and_then(Value::as_str).map(redact_sql);
+                let shaped = match sql {
+                    // Kept as a string under `sql`, so the CLI and MCP readers
+                    // keep working against a shapes file.
+                    Some(sql) => json!({ "sql": sql }),
+                    None => redact_value(value),
+                };
+                out.insert(key.clone(), shaped);
+            }
+            "input" | "output" => {
+                out.insert(key.clone(), redact_value(value));
+            }
+            "error" => {
+                out.insert(key.clone(), redact_error(value));
+            }
+            structural if STRUCTURAL.contains(&structural) => {
+                out.insert(key.clone(), value.clone());
+            }
+            _ => {
+                out.insert(key.clone(), redact_value(value));
+            }
+        }
+    }
+
+    Value::Object(out)
+}
+
+fn redact_error(value: &Value) -> Value {
+    if value.is_null() {
+        return Value::Null;
+    }
+    if let Some(message) = value.get("message").and_then(Value::as_str) {
+        let mut out = value.clone();
+        out["message"] = Value::String(format!("[redacted {} chars]", message.chars().count()));
+        return out;
+    }
+    if let Some(message) = value.as_str() {
+        return Value::String(format!("[redacted {} chars]", message.chars().count()));
+    }
+    redact_value(value)
+}
+
+/// Structure and type, never a value. Markers use a `$` key so a reader can tell
+/// a shaped leaf from real object data at a glance.
+fn redact_value(value: &Value) -> Value {
+    match value {
+        Value::Null => Value::Null,
+        Value::Bool(flag) => json!({ "$bool": flag }),
+        Value::Number(_) => json!({ "$num": true }),
+        Value::String(text) => json!({ "$str": text.chars().count() }),
+        Value::Array(items) => {
+            let kept: Vec<Value> = items
+                .iter()
+                .take(MAX_SHAPE_ITEMS)
+                .map(redact_value)
+                .collect();
+            json!({ "$arr": items.len(), "$items": kept })
+        }
+        Value::Object(map) => {
+            let mut shaped = serde_json::Map::new();
+            for (key, item) in map.iter().take(MAX_SHAPE_KEYS) {
+                shaped.insert(key.clone(), redact_value(item));
+            }
+            Value::Object(shaped)
+        }
+    }
+}
+
+/// Replaces every literal with `?`, the way SQLite's own normalizer sanitises a
+/// query, while keeping identifiers, keywords, spacing and parameter markers.
+/// Quoted identifiers are copied through: a table or column name is schema, not
+/// a customer value.
+fn redact_sql(sql: &str) -> String {
+    let chars: Vec<char> = sql.chars().collect();
+    let mut out = String::with_capacity(sql.len());
+    let mut index = 0;
+    let mut previous: Option<char> = None;
+
+    while index < chars.len() {
+        let ch = chars[index];
+
+        if ch == '\'' {
+            index += 1;
+            while index < chars.len() {
+                if chars[index] == '\'' {
+                    if chars.get(index + 1) == Some(&'\'') {
+                        index += 2;
+                        continue;
+                    }
+                    index += 1;
+                    break;
+                }
+                index += 1;
+            }
+            out.push('?');
+            previous = Some('?');
+            continue;
+        }
+
+        if ch == '-' && chars.get(index + 1) == Some(&'-') {
+            index += 2;
+            while index < chars.len() && chars[index] != '\n' {
+                index += 1;
+            }
+            out.push(' ');
+            previous = Some(' ');
+            continue;
+        }
+
+        if ch == '/' && chars.get(index + 1) == Some(&'*') {
+            index += 2;
+            while index < chars.len() {
+                if chars[index] == '*' && chars.get(index + 1) == Some(&'/') {
+                    index += 2;
+                    break;
+                }
+                index += 1;
+            }
+            out.push(' ');
+            previous = Some(' ');
+            continue;
+        }
+
+        if ch == '"' || ch == '`' || ch == '[' {
+            let close = if ch == '[' { ']' } else { ch };
+            out.push(ch);
+            index += 1;
+            while index < chars.len() {
+                let next = chars[index];
+                out.push(next);
+                index += 1;
+                if next == close {
+                    if chars.get(index) == Some(&close) {
+                        out.push(close);
+                        index += 1;
+                        continue;
+                    }
+                    break;
+                }
+            }
+            previous = Some(close);
+            continue;
+        }
+
+        if is_number_start(&chars, index, previous) {
+            index = consume_number(&chars, index);
+            out.push('?');
+            previous = Some('?');
+            continue;
+        }
+
+        out.push(ch);
+        previous = Some(ch);
+        index += 1;
+    }
+
+    out
+}
+
+/// A digit after `:`, `$`, `?`, `@` or a letter belongs to a name or a numbered
+/// parameter, not to a literal, so it must be left alone.
+fn continues_identifier(ch: char) -> bool {
+    ch.is_ascii_alphanumeric() || matches!(ch, '_' | '?' | ':' | '@' | '$' | '#' | '.')
+}
+
+fn is_number_start(chars: &[char], index: usize, previous: Option<char>) -> bool {
+    if previous.is_some_and(continues_identifier) {
+        return false;
+    }
+    let ch = chars[index];
+    if ch.is_ascii_digit() {
+        return true;
+    }
+    ch == '.'
+        && chars
+            .get(index + 1)
+            .is_some_and(|next| next.is_ascii_digit())
+}
+
+fn consume_number(chars: &[char], mut index: usize) -> usize {
+    if chars[index] == '0'
+        && chars
+            .get(index + 1)
+            .is_some_and(|next| *next == 'x' || *next == 'X')
+    {
+        index += 2;
+        while index < chars.len() && chars[index].is_ascii_hexdigit() {
+            index += 1;
+        }
+        return index;
+    }
+
+    while index < chars.len() && (chars[index].is_ascii_digit() || chars[index] == '.') {
+        index += 1;
+    }
+
+    if chars
+        .get(index)
+        .is_some_and(|next| *next == 'e' || *next == 'E')
+    {
+        let mut lookahead = index + 1;
+        if chars
+            .get(lookahead)
+            .is_some_and(|next| *next == '+' || *next == '-')
+        {
+            lookahead += 1;
+        }
+        if chars
+            .get(lookahead)
+            .is_some_and(|next| next.is_ascii_digit())
+        {
+            index = lookahead;
+            while index < chars.len() && chars[index].is_ascii_digit() {
+                index += 1;
+            }
+        }
+    }
+
+    index
+}
+
 fn emit(record: Value) {
     publish(record);
 }
@@ -312,25 +646,85 @@ fn publish(mut record: Value) {
     if let Some(app) = APP.get() {
         let _ = app.emit("debug:span", &record);
     }
-    if let Ok(line) = serde_json::to_string(&record) {
-        append(&line);
+    persist(&record);
+}
+
+fn persist(record: &Value) {
+    let Some(writer) = WRITER.get() else { return };
+    if let Ok(mut writer) = writer.lock() {
+        writer.persist(record);
     }
 }
 
-fn append(line: &str) {
+fn persist_cache(record: &Value) {
     let Some(writer) = WRITER.get() else { return };
     if let Ok(mut writer) = writer.lock() {
-        writer.write_line(line);
+        writer.persist_cache(record);
     }
 }
 
 impl Writer {
+    /// The only writer to disk, so the mode is applied in exactly one place.
+    fn persist(&mut self, record: &Value) {
+        let stored = match self.mode {
+            TraceMode::Full => record.clone(),
+            TraceMode::Shapes => redact_record(record),
+        };
+        if let Ok(line) = serde_json::to_string(&stored) {
+            self.write_line(&line);
+        }
+    }
+
+    /// One line per key per second, and never more than `MAX_CACHE_LINES` per
+    /// run. The payload is dropped: it is already on the span that fetched it,
+    /// and keeping it would make the file grow with the data it is tracing.
+    fn persist_cache(&mut self, record: &Value) {
+        let at = record.get("at").and_then(Value::as_i64).unwrap_or_else(now_ms);
+        let key = record.get("key").and_then(Value::as_str).unwrap_or("mutation");
+        let second = at.div_euclid(CACHE_BUCKET_MS);
+        if self.cache_seconds.get(key) == Some(&second) || self.cache_lines >= MAX_CACHE_LINES {
+            return;
+        }
+        if self.cache_seconds.len() >= MAX_CACHE_KEYS {
+            self.cache_seconds.clear();
+        }
+        self.cache_seconds.insert(key.to_string(), second);
+        self.cache_lines += 1;
+
+        let mut entry = json!({
+            "type": "cache",
+            "id": record.get("id").cloned().unwrap_or(Value::Null),
+            "at": at,
+            "kind": record.get("kind").cloned().unwrap_or(Value::Null),
+            "action": record.get("action").cloned().unwrap_or(Value::Null),
+            "status": record.get("status").cloned().unwrap_or(Value::Null),
+            "key": truncate(key, MAX_CACHE_KEY_CHARS),
+        });
+        if let Some(error) = record.get("error").filter(|value| !value.is_null()) {
+            entry["error"] = error.clone();
+        }
+        if let Some(duration) = record.get("durationMs").filter(|value| value.is_number()) {
+            entry["durationMs"] = duration.clone();
+        }
+        self.persist(&entry);
+    }
+
     fn write_line(&mut self, line: &str) {
         let date = Local::now().format("%Y-%m-%d").to_string();
         if self.file.is_none() || self.date != date {
             let path = self.dir.join(format!("debug-{date}.jsonl"));
             match OpenOptions::new().create(true).append(true).open(&path) {
-                Ok(file) => {
+                Ok(mut file) => {
+                    // One header per run, so a reader knows whether the lines
+                    // after it hold values or shapes.
+                    let header = json!({
+                        "type": "header",
+                        "format": TRACE_FORMAT,
+                        "mode": self.mode.label(),
+                        "at": now_ms(),
+                    });
+                    let _ = writeln!(file, "{header}");
+                    let _ = file.flush();
                     self.file = Some(file);
                     self.date = date;
                 }
@@ -379,15 +773,38 @@ mod tests {
             .collect()
     }
 
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("crown-books-debug-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        dir
+    }
+
+    fn writer_in(dir: &Path, mode: TraceMode) -> Writer {
+        fs::create_dir_all(dir).expect("trace dir");
+        Writer {
+            dir: dir.to_path_buf(),
+            file: None,
+            date: String::new(),
+            mode,
+            cache_seconds: HashMap::new(),
+            cache_lines: 0,
+        }
+    }
+
+    fn text_of(dir: &Path) -> String {
+        let path = dir.join(format!("debug-{}.jsonl", Local::now().format("%Y-%m-%d")));
+        fs::read_to_string(path).unwrap_or_default()
+    }
+
     /// The whole point of the feature: a statement run inside a command span is
     /// recorded, parented to that span, with its expanded parameters. A
     /// statement run outside one is not recorded, which keeps startup
     /// migrations and other background SQL out of the trace file.
     #[test]
     fn statements_nest_under_the_span_that_ran_them() {
-        let dir = std::env::temp_dir().join(format!("crown-books-debug-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        init_writer(&dir);
+        let dir = temp_dir("sql");
+        init_writer_with(&dir, TraceMode::Full);
 
         let mut conn = rusqlite::Connection::open_in_memory().expect("open memory db");
         trace_connection(&mut conn);
@@ -422,5 +839,236 @@ mod tests {
         let before = records.len();
         conn.execute_batch("CREATE TABLE u (id INTEGER PRIMARY KEY);").expect("schema");
         assert_eq!(trace_file(&dir).len(), before, "no span, no record");
+    }
+
+    /// The acceptance gate for issue 48: an account name, a GSTIN, an address
+    /// and an amount must not survive shapes mode, and the structure a reader
+    /// needs must.
+    #[test]
+    fn shapes_mode_keeps_structure_and_drops_values() {
+        let record = json!({
+            "id": "s1",
+            "traceId": "t1",
+            "parentId": null,
+            "side": "backend",
+            "kind": "rpc",
+            "name": "accounts:list",
+            "startedAt": 1,
+            "durationMs": 2.5,
+            "status": "ok",
+            "input": { "args": [{ "companyId": 7 }] },
+            "output": [
+                { "name": "Acme Traders", "gstin": "27ABCDE1234F1Z5", "address": "12 MG Road", "balance": 1200.5 },
+                { "name": "Beta Stores", "gstin": "29AAAAA0000A1Z5", "address": "5 Church St", "balance": -4.0 }
+            ],
+            "error": null
+        });
+
+        let shapes = redact_record(&record);
+        let text = serde_json::to_string(&shapes).expect("json");
+
+        for needle in ["Acme", "27ABCDE1234F1Z5", "MG Road", "1200.5", "Beta"] {
+            assert!(!text.contains(needle), "{needle} must not reach the file");
+        }
+        assert_eq!(shapes["id"], "s1", "identity is structure");
+        assert_eq!(shapes["name"], "accounts:list", "the channel is structure");
+        assert_eq!(shapes["durationMs"], 2.5, "timing is structure");
+        assert_eq!(shapes["output"]["$arr"], 2, "array length is kept");
+        assert_eq!(shapes["output"]["$items"][0]["name"]["$str"], 12);
+        assert_eq!(shapes["output"]["$items"][0]["balance"]["$num"], true);
+        assert_eq!(shapes["input"]["args"]["$arr"], 1);
+    }
+
+    /// `sqlite3_expanded_sql` inlines the bound literals, so the statement is a
+    /// payload. A quoted identifier is schema and stays readable.
+    #[test]
+    fn shapes_mode_redacts_expanded_sql_literals() {
+        let sql = "SELECT id, name FROM parties WHERE gstin = '27ABCDE1234F1Z5' \
+                   AND balance > 1200.5 AND city = 'Mumbai' AND id = ?1";
+        assert_eq!(
+            redact_sql(sql),
+            "SELECT id, name FROM parties WHERE gstin = ? \
+             AND balance > ? AND city = ? AND id = ?1"
+        );
+
+        assert_eq!(
+            redact_sql(r#"SELECT "party name" FROM t WHERE x = 'a''b' AND y = :y1"#),
+            r#"SELECT "party name" FROM t WHERE x = ? AND y = :y1"#
+        );
+
+        let commented = redact_sql("SELECT 1 -- 27ABCDE1234F1Z5\n/* Mumbai */");
+        assert!(!commented.contains("27ABCDE1234F1Z5"));
+        assert!(!commented.contains("Mumbai"));
+    }
+
+    #[test]
+    fn shapes_mode_redacts_a_statement_span() {
+        let record = json!({
+            "id": "s2",
+            "traceId": "t1",
+            "parentId": "s1",
+            "side": "backend",
+            "kind": "sql",
+            "name": "SELECT name FROM parties WHERE gstin = '27ABCDE1234F1Z5'",
+            "startedAt": 1,
+            "durationMs": 0.2,
+            "status": "ok",
+            "input": { "sql": "SELECT name FROM parties WHERE gstin = '27ABCDE1234F1Z5' AND balance = 1200.5" },
+            "output": null,
+            "error": null
+        });
+
+        let shapes = redact_record(&record);
+        let text = serde_json::to_string(&shapes).expect("json");
+        assert!(!text.contains("27ABCDE1234F1Z5"));
+        assert!(!text.contains("1200.5"));
+        assert_eq!(
+            shapes["input"]["sql"],
+            "SELECT name FROM parties WHERE gstin = ? AND balance = ?",
+            "the reader still gets a statement, with placeholders"
+        );
+        assert_eq!(
+            shapes["name"],
+            "SELECT name FROM parties WHERE gstin = ? AND balance = ?"
+        );
+
+        let error = redact_record(&json!({
+            "error": { "code": "PARTY_MISSING", "message": "Party Acme Traders not found" }
+        }));
+        assert_eq!(error["error"]["code"], "PARTY_MISSING");
+        assert_eq!(error["error"]["message"], "[redacted 28 chars]");
+    }
+
+    #[test]
+    fn shapes_mode_redacts_a_field_it_has_never_seen() {
+        let shapes = redact_record(&json!({
+            "id": "s1",
+            "traceId": "t1",
+            "parentId": null,
+            "side": "backend",
+            "kind": "rpc",
+            "name": "accounts:list",
+            "startedAt": 1,
+            "durationMs": 2,
+            "status": "ok",
+            "headers": { "x-party": "Acme Traders" }
+        }));
+        let text = serde_json::to_string(&shapes).expect("json");
+        assert!(!text.contains("Acme"), "an unknown field is a value by default");
+        assert_eq!(shapes["headers"]["x-party"]["$str"], 12);
+        assert_eq!(shapes["name"], "accounts:list");
+    }
+
+    #[test]
+    fn the_file_starts_with_a_header_that_names_the_mode() {
+        let dir = temp_dir("header");
+        let mut writer = writer_in(&dir, TraceMode::Shapes);
+        let record = json!({
+            "id": "s1",
+            "traceId": "t1",
+            "kind": "rpc",
+            "name": "accounts:list",
+            "input": { "note": "Acme Traders" },
+            "output": null
+        });
+        writer.persist(&record);
+        writer.persist(&record);
+
+        let records = trace_file(&dir);
+        assert_eq!(records[0]["type"], "header");
+        assert_eq!(records[0]["format"], TRACE_FORMAT);
+        assert_eq!(records[0]["mode"], "shapes");
+        assert_eq!(
+            records.iter().filter(|record| record["type"] == "header").count(),
+            1,
+            "one header per run, not per line"
+        );
+        assert!(!text_of(&dir).contains("Acme"), "the file holds shapes only");
+    }
+
+    #[test]
+    fn cache_events_are_written_once_per_key_per_second() {
+        let dir = temp_dir("cache");
+        let mut writer = writer_in(&dir, TraceMode::Full);
+
+        for tick in 0..5 {
+            writer.persist_cache(&json!({
+                "id": format!("c{tick}"),
+                "at": 10_000 + tick,
+                "kind": "query",
+                "action": "success",
+                "key": "[\"accounts\"]",
+                "status": "success",
+                "durationMs": 3.5,
+                "data": { "name": "Acme Traders" }
+            }));
+        }
+        writer.persist_cache(&json!({
+            "id": "c9", "at": 11_000, "kind": "query", "action": "invalidate",
+            "key": "[\"accounts\"]", "status": "success"
+        }));
+        writer.persist_cache(&json!({
+            "id": "c10", "at": 10_500, "kind": "mutation", "action": "success",
+            "key": "[\"voucher\"]", "status": "success"
+        }));
+
+        let records = trace_file(&dir);
+        let cache: Vec<&Value> = records.iter().filter(|record| record["type"] == "cache").collect();
+        assert_eq!(cache.len(), 3, "one per key per second, plus the next second");
+        assert_eq!(cache[0]["id"], "c0");
+        assert_eq!(cache[0]["durationMs"], 3.5, "timing is structure and survives");
+        assert_eq!(cache[1]["id"], "c9");
+        assert_eq!(cache[2]["id"], "c10");
+        assert!(
+            cache[0].get("data").is_none() && !text_of(&dir).contains("Acme"),
+            "payloads stay in the window ring, not the file"
+        );
+    }
+
+    #[test]
+    fn cache_writes_stop_at_the_session_cap() {
+        let dir = temp_dir("cache-cap");
+        let mut writer = writer_in(&dir, TraceMode::Full);
+
+        for tick in 0..(MAX_CACHE_LINES + 25) {
+            writer.persist_cache(&json!({
+                "id": tick,
+                "at": tick as i64 * 2_000,
+                "kind": "query",
+                "action": "fetch",
+                "key": "[\"accounts\"]",
+                "status": "pending"
+            }));
+        }
+
+        let records = trace_file(&dir);
+        let cache = records.iter().filter(|record| record["type"] == "cache").count();
+        assert_eq!(cache, MAX_CACHE_LINES, "the file growth bound is the cap");
+    }
+
+    #[test]
+    fn shapes_mode_redacts_a_cache_key() {
+        let dir = temp_dir("cache-shapes");
+        let mut writer = writer_in(&dir, TraceMode::Shapes);
+        writer.persist_cache(&json!({
+            "id": "c1",
+            "at": 5,
+            "kind": "query",
+            "action": "success",
+            "key": "[\"party\",\"Acme Traders\"]",
+            "status": "success",
+            "error": "Party Acme Traders not found"
+        }));
+
+        let records = trace_file(&dir);
+        let entry = records
+            .iter()
+            .find(|record| record["type"] == "cache")
+            .expect("cache line");
+        assert_eq!(entry["action"], "success");
+        assert_eq!(entry["status"], "success");
+        assert!(entry["key"]["$str"].is_number(), "the key keeps its length only");
+        assert_eq!(entry["error"], "[redacted 28 chars]");
+        assert!(!text_of(&dir).contains("Acme"));
     }
 }

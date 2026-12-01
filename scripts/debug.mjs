@@ -7,6 +7,7 @@
  *   npm run debug -- trace <traceId>     one trace as a call tree, with payloads
  *   npm run debug -- span <spanId>       one span, raw
  *   npm run debug -- sql <traceId>       the statements a call ran
+ *   npm run debug -- cache <traceId>     cache events during that trace
  *   npm run debug -- search "text"       literal search across spans
  *   npm run debug -- errors              failing traces
  *   npm run debug -- doctor              paths and counts
@@ -17,26 +18,31 @@
  *   --release        use the installed build's folder
  *   --since <when>   10m, 2h, 7d, or an ISO timestamp
  *   --channel <name> one RPC channel, e.g. accounts:groups
- *   --kind <kind>    rpc | sql
+ *   --kind <kind>    rpc | sql | query
  *   --limit <n>      rows to print (default 40)
  *   --json           print records as JSON
  *   --payloads       include input and output in the tree
  *   --no-color       disable ANSI colour
  */
 
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, readFileSync } from 'node:fs'
 import {
+  CACHE_TAIL_MS,
+  cacheDuring,
   filterSpans,
+  formatCacheEvent,
+  formatClock,
   formatMs,
   formatTrace,
   indexTraces,
-  isTraceFileName,
-  parseTraceLines,
+  isShapesOnly,
+  payloadModes,
+  readTraceStore,
   renderTree,
   resolveTraceDir,
   statementsOf,
-  traceSpans
+  traceSpans,
+  traceWindow
 } from './lib/debug-core.mjs'
 
 const argv = process.argv.slice(2)
@@ -78,18 +84,12 @@ function fail(message) {
   process.exitCode = 1
 }
 
-function files() {
-  if (!existsSync(dir)) return []
-  return readdirSync(dir)
-    .filter(isTraceFileName)
-    .sort()
-    .map((name) => join(dir, name))
+function readStore() {
+  return readTraceStore(dir)
 }
 
 function readSpans() {
-  const spans = []
-  for (const file of files()) spans.push(...parseTraceLines(readFileSync(file, 'utf8')))
-  return spans
+  return readStore().spans
 }
 
 function noTraces() {
@@ -155,6 +155,16 @@ function trace() {
   }
   const summary = indexTraces(spans)[0]
   console.log(paint(formatTrace(summary), summary.status === 'error' ? 'red' : 'cyan'))
+  if (isShapesOnly(spans)) {
+    console.log(
+      paint(
+        'payloads: shapes only. Values were redacted on the way to disk, so input, output and\n' +
+          'SQL literals are structure and types. The app window still shows them. Set\n' +
+          'CROWN_BOOKS_DEBUG_TRACE=full and restart the app to record values.',
+        'yellow'
+      )
+    )
+  }
   console.log('')
   console.log(renderTree(spans, { payloads: true }))
 }
@@ -185,6 +195,66 @@ function sql() {
     console.log(paint(`${formatMs(row.durationMs).padStart(8)}  ${row.id}`, 'dim'))
     console.log(`${row.sql}\n`)
   }
+}
+
+function cache() {
+  const traceId = requireTraceId()
+  if (!traceId) return
+  const data = readStore()
+  const spans = traceSpans(data.spans, traceId)
+  if (spans.length === 0) {
+    fail(`No spans for trace ${traceId} in ${dir}.`)
+    return
+  }
+  const window = traceWindow(spans, traceId)
+  const events = cacheDuring(window, data.cache, CACHE_TAIL_MS)
+  if (options.json) {
+    console.log(
+      JSON.stringify(
+        {
+          traceId,
+          association: 'during',
+          window,
+          tailMs: CACHE_TAIL_MS,
+          mode: payloadModes(spans)[0] ?? null,
+          events
+        },
+        null,
+        2
+      )
+    )
+    return
+  }
+
+  const summary = indexTraces(spans)[0]
+  console.log(paint(formatTrace(summary), summary.status === 'error' ? 'red' : 'cyan'))
+  console.log(
+    paint(
+      `window ${formatClock(window.startedAt)} → ${formatClock(
+        window.endedAt
+      )} (${formatMs(window.durationMs)}), plus a ${CACHE_TAIL_MS}ms tail for the cache write that follows the call`,
+      'dim'
+    )
+  )
+  if (payloadModes(spans)[0] === 'shapes') {
+    console.log(paint('this file is shapes only, so cache keys are redacted on write', 'dim'))
+  }
+  if (events.length === 0) {
+    console.log('No cache events were written during this trace.')
+    console.log(
+      paint(
+        'Cache events are placed by time, so an empty answer means none were recorded in the\n' +
+          'window; it does not mean the trace touched no data.',
+        'dim'
+      )
+    )
+    return
+  }
+  console.log(
+    `${events.length} cache event${events.length === 1 ? '' : 's'} during this trace. ` +
+      'Association is by time window, not causality.'
+  )
+  for (const event of events) console.log(formatCacheEvent(event))
 }
 
 function search() {
@@ -220,19 +290,24 @@ function errors() {
 }
 
 function doctor() {
-  const list = files()
-  const spans = readSpans()
+  const data = readStore()
+  const spans = data.spans
   const rows = indexTraces(spans)
+  const modes = payloadModes(spans)
   console.log(`profile       : ${profile}`)
   console.log(`trace dir     : ${dir}`)
   console.log(`dev traces    : ${resolveTraceDir({ profile: 'dev' })}`)
   console.log(`release traces: ${resolveTraceDir({ profile: 'release' })}`)
   console.log(`exists        : ${existsSync(dir) ? 'yes' : 'no'}`)
-  console.log(`files         : ${list.length}`)
+  console.log(`files         : ${data.files.length}`)
   console.log(`spans         : ${spans.length}`)
   console.log(`traces        : ${rows.length}`)
   console.log(`failed        : ${rows.filter((trace) => trace.status === 'error').length}`)
   console.log(`statements    : ${spans.filter((span) => span.kind === 'sql').length}`)
+  console.log(`cache events  : ${data.cache.length}`)
+  console.log(
+    `payloads      : ${modes.length > 0 ? modes.join(', ') : 'unknown (no header in these files)'}`
+  )
   const newest = rows[0]
   if (newest) {
     console.log(`newest        : ${formatTrace(newest)}`)
@@ -240,6 +315,7 @@ function doctor() {
   console.log('')
   console.log('Trace files are written by debug builds only. A release build has no')
   console.log('capture code, so an empty folder is expected outside `npm run dev`.')
+  console.log('A `shapes` file holds structure and types; values were redacted on write.')
 }
 
 switch (command) {
@@ -254,6 +330,9 @@ switch (command) {
     break
   case 'sql':
     sql()
+    break
+  case 'cache':
+    cache()
     break
   case 'search':
     search()
@@ -277,5 +356,5 @@ switch (command) {
     )
     break
   default:
-    fail(`Unknown command: ${command}\nTry: traces, trace, span, sql, search, errors, doctor, path`)
+    fail(`Unknown command: ${command}\nTry: traces, trace, span, sql, cache, search, errors, doctor, path`)
 }
