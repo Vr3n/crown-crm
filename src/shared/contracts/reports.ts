@@ -1,10 +1,22 @@
 export interface TrialBalanceRow {
-  id: number
+  /** Account id on a ledger row; `null` on a group row. */
+  id: number | null
+  /** Group id on a group row; `null` on a ledger. */
+  groupId?: number | null
   name: string
+  /** The direct group for a ledger; the group's own name on a group row. */
   groupName: string
   type: string
+  /** The account's own debit. Zero on a group row. */
   debitMinor: number
   creditMinor: number
+  /** 0 for a top-level group. A ledger sits one level below its group. */
+  depth?: number
+  /** True when the row is an account group carrying a subtree total. */
+  isGroup?: boolean
+  /** Subtree debit on a group row, zero on a ledger. */
+  rollupDebitMinor?: number
+  rollupCreditMinor?: number
 }
 
 export interface StatementRow {

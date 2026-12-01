@@ -13,8 +13,11 @@ import {
   monthlyRegisterSeries,
   openBalanceStatus,
   profitMonthlySeries,
+  pruneTree,
   rankedItems,
   taxSplitRows,
+  treeEntries,
+  treeRowKey,
   trialBalanceGroups
 } from '../../src/renderer/src/features/reports/report-shaping'
 import type { RegisterRow } from '../../src/shared/contracts/reports'
@@ -292,6 +295,77 @@ describe('trial balance groups', () => {
 
   it('returns an empty list for an empty report', () => {
     expect(trialBalanceGroups([])).toEqual([])
+  })
+
+  it('skips group rows so a rolled-up total is never added twice', () => {
+    const groups = trialBalanceGroups([
+      { id: 1, groupName: 'Office', isGroup: true, debitMinor: 0, creditMinor: 0 },
+      { id: 11, groupName: 'Office', isGroup: false, debitMinor: 1200, creditMinor: 0 },
+      { id: 12, groupName: 'Office', isGroup: false, debitMinor: 300, creditMinor: 0 }
+    ])
+    expect(groups).toEqual([{ name: 'Office', debitMinor: 1500, creditMinor: 0 }])
+  })
+})
+
+const TREE = [
+  { id: 1, name: 'Office', isGroup: true, depth: 0 },
+  { id: 11, name: 'Rent', isGroup: false, depth: 1 },
+  { id: 2, name: 'Travel', isGroup: true, depth: 1 },
+  { id: 21, name: 'Cabs', isGroup: false, depth: 2 }
+]
+
+describe('account tree shaping', () => {
+  it('keys a group and a ledger apart even when the ids collide', () => {
+    expect(treeRowKey({ id: 7, isGroup: true }, 0)).toBe('g:7')
+    expect(treeRowKey({ id: 7, isGroup: false }, 1)).toBe('a:7')
+    expect(treeRowKey({}, 3)).toBe('row:3')
+  })
+
+  it('marks only a row with a deeper row after it as collapsible', () => {
+    const entries = treeEntries(TREE)
+    expect(entries.map((entry) => entry.row.name)).toEqual(['Office', 'Rent', 'Travel', 'Cabs'])
+    expect(entries.map((entry) => entry.hasChildren)).toEqual([true, false, true, false])
+    expect(entries.map((entry) => entry.index)).toEqual([0, 1, 2, 3])
+  })
+
+  it('hides a collapsed group subtree and leaves every other row visible', () => {
+    const collapsed = new Set(['g:1'])
+    expect(treeEntries(TREE, collapsed).map((entry) => entry.row.name)).toEqual(['Office'])
+
+    const inner = new Set(['g:2'])
+    expect(treeEntries(TREE, inner).map((entry) => entry.row.name)).toEqual([
+      'Office',
+      'Rent',
+      'Travel'
+    ])
+  })
+
+  it('shows everything again once the group is expanded', () => {
+    const collapsed = new Set(['g:1'])
+    expect(treeEntries(TREE, collapsed)).toHaveLength(1)
+    expect(treeEntries(TREE, new Set())).toHaveLength(TREE.length)
+  })
+
+  it('drops zero ledgers and any group left without one', () => {
+    const rows = [
+      { name: 'Empty', isGroup: true, depth: 0 },
+      { name: 'Zero', isGroup: false, depth: 1 },
+      { name: 'Used', isGroup: true, depth: 0 },
+      { name: 'Something', isGroup: false, depth: 1 }
+    ]
+    const kept = pruneTree(rows, (row) => !row.isGroup && row.name !== 'Zero')
+    expect(kept.map((row) => row.name)).toEqual(['Used', 'Something'])
+  })
+
+  it('keeps a parent whose own line is empty when a child survives', () => {
+    const rows = [
+      { name: 'Parent', isGroup: true, depth: 0 },
+      { name: 'Child', isGroup: true, depth: 1 },
+      { name: 'Ledger', isGroup: false, depth: 2 },
+      { name: 'Sibling', isGroup: true, depth: 1 }
+    ]
+    const kept = pruneTree(rows, (row) => row.name === 'Ledger')
+    expect(kept.map((row) => row.name)).toEqual(['Parent', 'Child', 'Ledger'])
   })
 })
 

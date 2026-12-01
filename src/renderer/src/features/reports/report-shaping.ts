@@ -298,12 +298,16 @@ export interface TrialBalanceGroup {
  * Debit and credit totals per account group, in group-name order. Accounts with
  * no movement are ignored, so the group list is the same set of groups the
  * detail table actually shows.
+ *
+ * Group rows are skipped. A group row carries the subtree total, so counting it
+ * alongside its ledgers would double every figure.
  */
 export function trialBalanceGroups(
-  rows: { groupName: string; debitMinor: number; creditMinor: number }[]
+  rows: { groupName: string; debitMinor: number; creditMinor: number; isGroup?: boolean }[]
 ): TrialBalanceGroup[] {
   const groups = new Map<string, TrialBalanceGroup>()
   for (const row of rows) {
+    if (row.isGroup) continue
     if (row.debitMinor === 0 && row.creditMinor === 0) continue
     const group = groups.get(row.groupName) ?? {
       name: row.groupName,
@@ -315,6 +319,80 @@ export function trialBalanceGroups(
     groups.set(row.groupName, group)
   }
   return [...groups.values()].sort((a, b) => a.name.localeCompare(b.name))
+}
+
+/** A row in a pre-order account tree. */
+export interface TreeRow {
+  /** 0 for a top-level row; a ledger sits one level below its group. */
+  depth?: number
+  isGroup?: boolean
+  /** Account or group id, used to key the collapse state. */
+  id?: string | number | null
+}
+
+/** Collapse key for a tree row, unique across group and account ids. */
+export function treeRowKey(row: TreeRow, index: number): string {
+  if (row.id === undefined || row.id === null) return `row:${index}`
+  return `${row.isGroup ? 'g' : 'a'}:${row.id}`
+}
+
+export interface TreeEntry<T> {
+  row: T
+  /** Position in the source list, so the renderer can keep stable keys. */
+  index: number
+  /** True when the next row sits deeper, so the row has something to collapse. */
+  hasChildren: boolean
+}
+
+/**
+ * The rows a reader can see, with collapsible groups.
+ *
+ * The list is pre-order, so a group's descendants are the run that follows it
+ * at a greater depth. Collapsing only hides rows; it never changes a row's
+ * amount, so every total stays put.
+ */
+export function treeEntries<T extends TreeRow>(
+  rows: T[],
+  collapsed: ReadonlySet<string> = new Set()
+): TreeEntry<T>[] {
+  const entries: TreeEntry<T>[] = []
+  let hiddenBelow: number | null = null
+
+  rows.forEach((row, index) => {
+    const depth = row.depth ?? 0
+    if (hiddenBelow !== null && depth > hiddenBelow) return
+    hiddenBelow = null
+    const hasChildren = row.isGroup === true && (rows[index + 1]?.depth ?? 0) > depth
+    entries.push({ row, index, hasChildren })
+    if (hasChildren && collapsed.has(treeRowKey(row, index))) hiddenBelow = depth
+  })
+
+  return entries
+}
+
+/**
+ * Drop the ledgers `keep` rejects, and every group left without a surviving
+ * ledger, so an indent never points at a hidden parent. Group rows stay when
+ * any row in their subtree survives.
+ */
+export function pruneTree<T extends TreeRow>(rows: T[], keep: (row: T) => boolean): T[] {
+  const kept = new Array<boolean>(rows.length).fill(false)
+  const keptBelow = new Map<number, boolean>()
+
+  for (let index = rows.length - 1; index >= 0; index -= 1) {
+    const row = rows[index]
+    const depth = row.depth ?? 0
+    const hasKeptDescendant = [...keptBelow].some(
+      ([level, keptRow]) => level > depth && keptRow
+    )
+    kept[index] = row.isGroup === true ? keep(row) || hasKeptDescendant : keep(row)
+    for (const level of [...keptBelow.keys()]) {
+      if (level > depth) keptBelow.delete(level)
+    }
+    if (kept[index]) keptBelow.set(depth, true)
+  }
+
+  return rows.filter((_, index) => kept[index])
 }
 
 export type OpenBalanceStatus = 'overdue' | 'due-soon' | 'current'

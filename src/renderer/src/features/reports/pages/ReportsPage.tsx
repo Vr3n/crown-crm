@@ -24,8 +24,10 @@ import { ReportVisuals } from '../components/report-visuals'
 import {
   amountTone,
   openBalanceStatus,
+  pruneTree,
   trialBalanceGroups
 } from '../report-shaping'
+import type { TrialBalanceRow } from '../../../../../shared/contracts/reports'
 
 /**
  * Page counters live in the paged-media margin box. This rule is injected by
@@ -69,6 +71,11 @@ function fyStart(): string {
 
 function money(value: number): string {
   return formatMinor(value, 'INR')
+}
+
+/** Collapse key for a statement row: the group id on a group, the account id on a ledger. */
+function rowKey(row: TrialBalanceRow): number | undefined {
+  return row.isGroup ? row.groupId ?? undefined : row.id ?? undefined
 }
 
 /**
@@ -273,7 +280,7 @@ function ReportStats({ kind, data }: { kind: ReportKind; data: unknown }): React
   }
 
   if (kind === 'trial-balance') {
-    const rows = data as { debitMinor: number; creditMinor: number }[]
+    const rows = (data as TrialBalanceRow[]).filter((row) => !row.isGroup)
     const debit = rows.reduce((sum, row) => sum + row.debitMinor, 0)
     const credit = rows.reduce((sum, row) => sum + row.creditMinor, 0)
     cards.push(
@@ -495,16 +502,15 @@ function ReportBody({ kind, data }: { kind: ReportKind; data: never }): React.JS
   }
 
   if (kind === 'trial-balance') {
-    const rows = data as unknown as {
-      id: number
-      name: string
-      groupName: string
-      debitMinor: number
-      creditMinor: number
-    }[]
-    const debit = rows.reduce((sum, row) => sum + row.debitMinor, 0)
-    const credit = rows.reduce((sum, row) => sum + row.creditMinor, 0)
+    const rows = data as unknown as TrialBalanceRow[]
+    const ledgers = rows.filter((row) => !row.isGroup)
+    const debit = ledgers.reduce((sum, row) => sum + row.debitMinor, 0)
+    const credit = ledgers.reduce((sum, row) => sum + row.creditMinor, 0)
     const groups = trialBalanceGroups(rows)
+    const tree = pruneTree(
+      rows,
+      (row) => !row.isGroup && (row.debitMinor !== 0 || row.creditMinor !== 0)
+    )
     return (
       <div className="flex flex-col gap-4">
         <section className="report-print-hide border border-border bg-card">
@@ -561,20 +567,26 @@ function ReportBody({ kind, data }: { kind: ReportKind; data: never }): React.JS
         </section>
         <ReportTable
           exportName={TITLES[kind]}
-          empty={rows.length === 0}
+          empty={tree.length === 0}
           emptyTitle="No accounts"
           emptyText="The chart of accounts is empty."
           head={['Account', 'Group', 'Debit', 'Credit']}
-          rows={rows
-            .filter((row) => row.debitMinor !== 0 || row.creditMinor !== 0)
-            .map((row) => ({
+          rows={tree.map((row) => {
+            const groupDebit = row.rollupDebitMinor ?? 0
+            const groupCredit = row.rollupCreditMinor ?? 0
+            return {
+              id: rowKey(row),
+              isGroup: row.isGroup,
+              depth: row.depth,
+              screenOnly: row.isGroup === true,
               cells: [
                 row.name,
-                row.groupName,
-                money(row.debitMinor),
-                money(row.creditMinor)
+                row.isGroup ? '' : row.groupName,
+                money(row.isGroup ? groupDebit : row.debitMinor),
+                money(row.isGroup ? groupCredit : row.creditMinor)
               ]
-            }))}
+            }
+          })}
           numeric={[2, 3]}
           footer={['Total', '', money(debit), money(credit)]}
           note={
@@ -590,23 +602,38 @@ function ReportBody({ kind, data }: { kind: ReportKind; data: never }): React.JS
 
   if (kind === 'profit-loss') {
     const report = data as unknown as {
-      income: { id: number; name: string; debitMinor: number; creditMinor: number }[]
-      expenses: { id: number; name: string; debitMinor: number; creditMinor: number }[]
+      income: TrialBalanceRow[]
+      expenses: TrialBalanceRow[]
       totalIncomeMinor: number
       totalExpenseMinor: number
       netProfitMinor: number
     }
+    const incomeAmount = (row: TrialBalanceRow): number =>
+      row.isGroup ? row.rollupCreditMinor ?? 0 : row.creditMinor
+    const expenseAmount = (row: TrialBalanceRow): number =>
+      row.isGroup ? row.rollupDebitMinor ?? 0 : row.debitMinor
     const incomeRows: ReportTableRow[] = [
       ...(report.income.length > 0 ? [{ group: 'Income', cells: [] }] : []),
-      ...report.income.map((row) => ({
-        cells: [row.name, money(row.creditMinor)],
-        tones: [undefined, amountTone(row.creditMinor)]
-      }))
+      ...report.income.map((row) => {
+        const amount = incomeAmount(row)
+        return {
+          id: rowKey(row),
+          isGroup: row.isGroup,
+          depth: row.depth,
+          screenOnly: row.isGroup === true,
+          cells: [row.name, money(amount)],
+          tones: [undefined, amountTone(amount)]
+        }
+      })
     ]
     const expenseRows: ReportTableRow[] = [
       ...(report.expenses.length > 0 ? [{ group: 'Expense', cells: [] }] : []),
       ...report.expenses.map((row) => ({
-        cells: [row.name, money(row.debitMinor)]
+        id: rowKey(row),
+        isGroup: row.isGroup,
+        depth: row.depth,
+        screenOnly: row.isGroup === true,
+        cells: [row.name, money(expenseAmount(row))]
       }))
     ]
     return (
@@ -650,15 +677,51 @@ function ReportBody({ kind, data }: { kind: ReportKind; data: never }): React.JS
 
   if (kind === 'balance-sheet') {
     const report = data as unknown as {
-      assets: { id: number; name: string; debitMinor: number; creditMinor: number }[]
-      liabilities: { id: number; name: string; debitMinor: number; creditMinor: number }[]
-      equity: { id: number; name: string; debitMinor: number; creditMinor: number }[]
+      assets: TrialBalanceRow[]
+      liabilities: TrialBalanceRow[]
+      equity: TrialBalanceRow[]
       totalAssetsMinor: number
       totalLiabilitiesMinor: number
       totalEquityMinor: number
       differenceMinor: number
     }
     const liabilitiesAndEquity = report.totalLiabilitiesMinor + report.totalEquityMinor
+    const creditAmount = (row: TrialBalanceRow): number =>
+      row.isGroup ? row.rollupCreditMinor ?? 0 : row.creditMinor
+    const debitAmount = (row: TrialBalanceRow): number =>
+      row.isGroup ? row.rollupDebitMinor ?? 0 : row.debitMinor
+    const assetRows: ReportTableRow[] = [
+      ...(report.assets.length > 0 ? [{ group: 'Assets', cells: [] }] : []),
+      ...report.assets.map((row) => ({
+        id: rowKey(row),
+        isGroup: row.isGroup,
+        depth: row.depth,
+        screenOnly: row.isGroup === true,
+        cells: [row.name, money(debitAmount(row))]
+      }))
+    ]
+    const liabilityRows: ReportTableRow[] = [
+      ...(report.liabilities.length > 0 ? [{ group: 'Liabilities', cells: [] }] : []),
+      ...report.liabilities.map((row) => ({
+        id: rowKey(row),
+        isGroup: row.isGroup,
+        depth: row.depth,
+        screenOnly: row.isGroup === true,
+        cells: [row.name, money(creditAmount(row))],
+        tones: [undefined, 'positive' as const]
+      }))
+    ]
+    const equityRows: ReportTableRow[] = [
+      ...(report.equity.length > 0 ? [{ group: 'Equity', cells: [] }] : []),
+      ...report.equity.map((row) => ({
+        id: rowKey(row),
+        isGroup: row.isGroup,
+        depth: row.depth,
+        screenOnly: row.isGroup === true,
+        cells: [row.name, money(creditAmount(row))],
+        tones: [undefined, 'positive' as const]
+      }))
+    ]
     return (
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         <div className="report-print-hide flex flex-wrap items-center justify-between gap-3 border border-border bg-card px-4 py-3 lg:col-span-2">
@@ -681,12 +744,7 @@ function ReportBody({ kind, data }: { kind: ReportKind; data: never }): React.JS
           emptyTitle=""
           emptyText=""
           head={['Assets', 'Amount']}
-          rows={[
-            ...(report.assets.length > 0 ? [{ group: 'Assets', cells: [] }] : []),
-            ...report.assets.map((row) => ({
-              cells: [row.name, money(row.debitMinor)]
-            }))
-          ]}
+          rows={assetRows}
           numeric={[1]}
           footer={['Total assets', money(report.totalAssetsMinor)]}
         />
@@ -697,13 +755,7 @@ function ReportBody({ kind, data }: { kind: ReportKind; data: never }): React.JS
             emptyTitle=""
             emptyText=""
             head={['Liabilities', 'Amount']}
-            rows={[
-              ...(report.liabilities.length > 0 ? [{ group: 'Liabilities', cells: [] }] : []),
-              ...report.liabilities.map((row) => ({
-                cells: [row.name, money(row.creditMinor)],
-                tones: [undefined, 'positive' as const]
-              }))
-            ]}
+            rows={liabilityRows}
             numeric={[1]}
             footer={['Total liabilities', money(report.totalLiabilitiesMinor)]}
           />
@@ -713,13 +765,7 @@ function ReportBody({ kind, data }: { kind: ReportKind; data: never }): React.JS
             emptyTitle=""
             emptyText=""
             head={['Equity', 'Amount']}
-            rows={[
-              ...(report.equity.length > 0 ? [{ group: 'Equity', cells: [] }] : []),
-              ...report.equity.map((row) => ({
-                cells: [row.name, money(row.creditMinor)],
-                tones: [undefined, 'positive' as const]
-              }))
-            ]}
+            rows={equityRows}
             numeric={[1]}
             footer={['Total equity', money(report.totalEquityMinor)]}
           />

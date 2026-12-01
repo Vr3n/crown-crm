@@ -66,8 +66,85 @@ fn trial_balance_rows(ctx: &Ctx<'_>) -> AppResult<Value> {
     let rows = repo::trial_balance(ctx.db(), company_id)?;
     Ok(json!(rows
         .iter()
-        .map(|row| row.to_json(row.debit_minor, row.credit_minor))
+        .map(|row| row.to_json(row.subtree_debit(), row.subtree_credit()))
         .collect::<Vec<_>>()))
+}
+
+/// Mark the rows a statement keeps.
+///
+/// A ledger is kept when it has movement on the statement's side. A group is
+/// kept when its subtree has movement or when it still carries a kept
+/// descendant, so indentation never points at a group the reader cannot see.
+/// The rows are pre-order, so a group's subtree is the run after it at a
+/// greater `depth`.
+fn keep_tree_rows(rows: &[&repo::AccountReportRow], net: &[i64]) -> Vec<bool> {
+    let mut keep = vec![false; rows.len()];
+    let mut kept_below: HashMap<i64, bool> = HashMap::new();
+
+    for index in (0..rows.len()).rev() {
+        let depth = rows[index].depth;
+        let has_kept_descendant = kept_below
+            .iter()
+            .any(|(level, kept)| *level > depth && *kept);
+        keep[index] = if rows[index].is_group {
+            net[index] != 0 || has_kept_descendant
+        } else {
+            net[index] != 0
+        };
+        kept_below.retain(|level, _| *level <= depth);
+        if keep[index] {
+            kept_below.insert(depth, true);
+        }
+    }
+    keep
+}
+
+/// One side of a statement: the rows a reader sees and the total of the ledgers
+/// under them. `credit_side` picks the account type's normal side, so an income
+/// or liability group rolls up as a credit and an expense or asset group as a
+/// debit. A group row carries its subtree net; the total only ever adds ledgers.
+fn statement_section(
+    rows: &[repo::AccountReportRow],
+    account_type: &str,
+    credit_side: bool,
+) -> (Vec<Value>, i64) {
+    let typed: Vec<&repo::AccountReportRow> = rows
+        .iter()
+        .filter(|row| row.account_type == account_type)
+        .collect();
+    let net: Vec<i64> = typed
+        .iter()
+        .map(|row| {
+            let (debit, credit) = if row.is_group {
+                (row.rollup_debit_minor, row.rollup_credit_minor)
+            } else {
+                (row.debit_minor, row.credit_minor)
+            };
+            if credit_side {
+                credit - debit
+            } else {
+                debit - credit
+            }
+        })
+        .collect();
+
+    let keep = keep_tree_rows(&typed, &net);
+    let mut out = Vec::new();
+    let mut total_minor = 0;
+    for (index, row) in typed.iter().enumerate() {
+        if !keep[index] {
+            continue;
+        }
+        if !row.is_group {
+            total_minor += net[index];
+        }
+        out.push(if credit_side {
+            row.to_json(0, net[index])
+        } else {
+            row.to_json(net[index], 0)
+        });
+    }
+    (out, total_minor)
 }
 
 /// Shared by profit & loss and the balance sheet, so the balance sheet's
@@ -83,25 +160,8 @@ fn profit_loss_report(
     let company_id = ctx.company_id()?;
     let rows = repo::period_balances(ctx.db(), company_id, from, to)?;
 
-    let mut income: Vec<Value> = Vec::new();
-    let mut expenses: Vec<Value> = Vec::new();
-    let mut total_income_minor: i64 = 0;
-    let mut total_expense_minor: i64 = 0;
-
-    for row in rows.iter().filter(|row| row.account_type == "INCOME") {
-        let credit = row.credit_minor - row.debit_minor;
-        if credit != 0 {
-            total_income_minor += credit;
-            income.push(row.to_json(0, credit));
-        }
-    }
-    for row in rows.iter().filter(|row| row.account_type == "EXPENSE") {
-        let debit = row.debit_minor - row.credit_minor;
-        if debit != 0 {
-            total_expense_minor += debit;
-            expenses.push(row.to_json(debit, 0));
-        }
-    }
+    let (income, total_income_minor) = statement_section(&rows, "INCOME", true);
+    let (expenses, total_expense_minor) = statement_section(&rows, "EXPENSE", false);
 
     // The balance sheet only needs the totals, so it skips the monthly query.
     let monthly = if include_monthly {
@@ -182,34 +242,9 @@ fn balance_sheet_report(ctx: &Ctx<'_>, from: &str, to: &str) -> AppResult<Value>
     let company_id = ctx.company_id()?;
     let rows = repo::period_balances(ctx.db(), company_id, from, to)?;
 
-    let mut assets: Vec<Value> = Vec::new();
-    let mut liabilities: Vec<Value> = Vec::new();
-    let mut equity: Vec<Value> = Vec::new();
-    let mut total_assets_minor: i64 = 0;
-    let mut total_liabilities_minor: i64 = 0;
-    let mut total_equity_minor: i64 = 0;
-
-    for row in rows.iter().filter(|row| row.account_type == "ASSET") {
-        let debit = row.debit_minor - row.credit_minor;
-        if debit != 0 {
-            total_assets_minor += debit;
-            assets.push(row.to_json(debit, 0));
-        }
-    }
-    for row in rows.iter().filter(|row| row.account_type == "LIABILITY") {
-        let credit = row.credit_minor - row.debit_minor;
-        if credit != 0 {
-            total_liabilities_minor += credit;
-            liabilities.push(row.to_json(0, credit));
-        }
-    }
-    for row in rows.iter().filter(|row| row.account_type == "EQUITY") {
-        let credit = row.credit_minor - row.debit_minor;
-        if credit != 0 {
-            total_equity_minor += credit;
-            equity.push(row.to_json(0, credit));
-        }
-    }
+    let (assets, total_assets_minor) = statement_section(&rows, "ASSET", false);
+    let (liabilities, total_liabilities_minor) = statement_section(&rows, "LIABILITY", true);
+    let (equity, mut total_equity_minor) = statement_section(&rows, "EQUITY", true);
 
     let profit = profit_loss_report(ctx, from, to, false)?;
     let profit_minor = profit
@@ -654,5 +689,96 @@ mod tests {
         assert_eq!(series[0]["month"], "2026-07");
         assert_eq!(series[0]["expenseMinor"], 250);
         assert_eq!(series[0]["netProfitMinor"], -250);
+    }
+
+    fn tree_row(
+        id: i64,
+        name: &str,
+        is_group: bool,
+        depth: i64,
+        debit: i64,
+        credit: i64,
+    ) -> repo::AccountReportRow {
+        repo::AccountReportRow {
+            id: if is_group { None } else { Some(id) },
+            group_id: if is_group { Some(id) } else { None },
+            name: name.to_string(),
+            group_name: name.to_string(),
+            account_type: "EXPENSE".to_string(),
+            is_group,
+            depth,
+            debit_minor: if is_group { 0 } else { debit },
+            credit_minor: if is_group { 0 } else { credit },
+            rollup_debit_minor: if is_group { debit } else { 0 },
+            rollup_credit_minor: if is_group { credit } else { 0 },
+        }
+    }
+
+    #[test]
+    fn statement_totals_add_ledgers_only() {
+        // Office holds one ledger of its own plus a Travel subtree of two.
+        let rows = vec![
+            tree_row(1, "Office", true, 0, 600, 0),
+            tree_row(11, "Rent", false, 1, 100, 0),
+            tree_row(2, "Travel", true, 1, 500, 0),
+            tree_row(12, "Local", false, 2, 200, 0),
+            tree_row(13, "Outstation", false, 2, 300, 0),
+        ];
+
+        let (values, total) = statement_section(&rows, "EXPENSE", false);
+
+        assert_eq!(total, 600, "the total must be the ledgers, not the rollups");
+        assert_eq!(values.len(), 5);
+        assert_eq!(values[0]["name"], "Office");
+        assert_eq!(values[0]["isGroup"], true);
+        assert_eq!(values[0]["debitMinor"], 0);
+        assert_eq!(values[0]["rollupDebitMinor"], 600);
+        assert_eq!(values[1]["name"], "Rent");
+        assert_eq!(values[1]["debitMinor"], 100);
+        assert_eq!(values[1]["rollupDebitMinor"], 0);
+        assert_eq!(values[2]["rollupDebitMinor"], 500);
+        let ledger_total: i64 = values
+            .iter()
+            .filter(|row| row["isGroup"] == false)
+            .map(|row| row["debitMinor"].as_i64().unwrap_or(0))
+            .sum();
+        assert_eq!(ledger_total, total);
+    }
+
+    #[test]
+    fn statement_drops_a_group_left_with_no_movement() {
+        let rows = vec![
+            tree_row(1, "Empty", true, 0, 0, 0),
+            tree_row(11, "Nothing", false, 1, 0, 0),
+            tree_row(2, "Used", true, 0, 400, 0),
+            tree_row(12, "Something", false, 1, 400, 0),
+        ];
+
+        let (values, total) = statement_section(&rows, "EXPENSE", false);
+
+        assert_eq!(total, 400);
+        assert_eq!(values.len(), 2);
+        assert_eq!(values[0]["name"], "Used");
+        assert_eq!(values[1]["name"], "Something");
+    }
+
+    #[test]
+    fn statement_keeps_a_parent_whose_net_is_zero() {
+        // Two ledgers cancel in the parent, but the reader still needs the
+        // group row above them.
+        let rows = vec![
+            tree_row(1, "Mixed", true, 0, 300, 300),
+            tree_row(11, "Charge", false, 1, 300, 0),
+            tree_row(12, "Refund", false, 1, 0, 300),
+        ];
+
+        let (values, total) = statement_section(&rows, "EXPENSE", false);
+
+        assert_eq!(total, 0);
+        assert_eq!(values.len(), 3);
+        assert_eq!(values[0]["name"], "Mixed");
+        assert_eq!(values[0]["rollupDebitMinor"], 0, "the group nets to zero");
+        assert_eq!(values[1]["debitMinor"], 300);
+        assert_eq!(values[2]["debitMinor"], -300, "a refund keeps its sign");
     }
 }

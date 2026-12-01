@@ -9,29 +9,83 @@ use serde_json::{json, Value};
 
 use crate::error::AppResult;
 
-/// An account with its stored opening balance folded into the debit/credit
-/// pair, exactly as the trial balance and P&L queries return it.
+/// Read-side safety bound. Writes enforce `MAX_ACCOUNT_GROUP_DEPTH`; this only
+/// prevents a corrupt cycle from looping forever.
+const READ_DEPTH_GUARD: i64 = 64;
+
+/// One row of the account tree the statements read.
+///
+/// A ledger row carries its own debit and credit and its account id. A group
+/// row carries the subtree total in `rollup_*` and leaves the account columns
+/// and the account id empty, because a group is not an account. That split keeps
+/// a flat sum over the report equal to the sum over the ledgers, and keeps a
+/// group id from ever standing in for an account id, so a group row can never
+/// inflate a total or answer an account lookup.
 #[derive(Debug, Clone)]
-pub struct AccountBalance {
-    pub id: i64,
+pub struct AccountReportRow {
+    /// Account id for a ledger, `None` for a group row.
+    pub id: Option<i64>,
+    /// Group id for a group row, `None` for a ledger.
+    pub group_id: Option<i64>,
     pub name: String,
+    /// Direct group name for a ledger; the group's own name for a group row.
     pub group_name: String,
+    /// `ASSET`, `LIABILITY`, `EQUITY`, `INCOME` or `EXPENSE`.
     pub account_type: String,
+    pub is_group: bool,
+    /// 0 for a top-level group. A ledger sits one level below its group.
+    pub depth: i64,
     pub debit_minor: i64,
     pub credit_minor: i64,
+    pub rollup_debit_minor: i64,
+    pub rollup_credit_minor: i64,
 }
 
-impl AccountBalance {
-    /// `TrialBalanceRow` with overridden figures (P&L and balance sheet net the
-    /// opposite side away).
+impl AccountReportRow {
+    /// Debit for this node's subtree: its own balance on a ledger, the rollup
+    /// on a group.
+    pub fn subtree_debit(&self) -> i64 {
+        if self.is_group {
+            self.rollup_debit_minor
+        } else {
+            self.debit_minor
+        }
+    }
+
+    pub fn subtree_credit(&self) -> i64 {
+        if self.is_group {
+            self.rollup_credit_minor
+        } else {
+            self.credit_minor
+        }
+    }
+
+    /// `TrialBalanceRow`. The figures are the row's own balance on a ledger or
+    /// the subtree total on a group; `to_json` routes them to the field the
+    /// contract expects.
     pub fn to_json(&self, debit_minor: i64, credit_minor: i64) -> Value {
+        let (own_debit, own_credit) = if self.is_group {
+            (0, 0)
+        } else {
+            (debit_minor, credit_minor)
+        };
+        let (rollup_debit, rollup_credit) = if self.is_group {
+            (debit_minor, credit_minor)
+        } else {
+            (0, 0)
+        };
         json!({
-            "id": self.id,
+            "id": if self.is_group { None } else { self.id },
+            "groupId": self.group_id,
             "name": self.name,
             "groupName": self.group_name,
             "type": self.account_type,
-            "debitMinor": debit_minor,
-            "creditMinor": credit_minor
+            "debitMinor": own_debit,
+            "creditMinor": own_credit,
+            "depth": self.depth,
+            "isGroup": self.is_group,
+            "rollupDebitMinor": rollup_debit,
+            "rollupCreditMinor": rollup_credit
         })
     }
 }
@@ -179,38 +233,113 @@ pub struct MonthlyTypeTotal {
     pub total_minor: i64,
 }
 
-fn map_account_balance(row: &rusqlite::Row<'_>) -> rusqlite::Result<AccountBalance> {
-    Ok(AccountBalance {
-        id: row.get(0)?,
-        name: row.get(1)?,
-        group_name: row.get(2)?,
-        account_type: row.get(3)?,
-        debit_minor: row.get(4)?,
-        credit_minor: row.get(5)?,
+fn map_report_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AccountReportRow> {
+    Ok(AccountReportRow {
+        is_group: row.get::<_, i64>(0)? != 0,
+        id: row.get(1)?,
+        group_id: row.get(2)?,
+        name: row.get(3)?,
+        group_name: row.get(4)?,
+        account_type: row.get(5)?,
+        depth: row.get(6)?,
+        debit_minor: row.get(7)?,
+        credit_minor: row.get(8)?,
+        rollup_debit_minor: row.get(9)?,
+        rollup_credit_minor: row.get(10)?,
     })
 }
 
-pub fn trial_balance(conn: &Connection, company_id: i64) -> AppResult<Vec<AccountBalance>> {
-    let mut stmt = conn.prepare(
-        "SELECT a.id, a.name, g.name AS group_name, a.type,
-           CASE WHEN a.opening_balance_side = 'DEBIT' THEN a.opening_balance_minor ELSE 0 END
-             + COALESCE(SUM(CASE WHEN v.id IS NOT NULL THEN l.debit_minor ELSE 0 END), 0) AS debit_minor,
-           CASE WHEN a.opening_balance_side = 'CREDIT' THEN a.opening_balance_minor ELSE 0 END
-             + COALESCE(SUM(CASE WHEN v.id IS NOT NULL THEN l.credit_minor ELSE 0 END), 0) AS credit_minor
-         FROM accounts a
-         JOIN account_groups g ON g.id = a.group_id
-         LEFT JOIN ledger_lines l ON l.account_id = a.id
-         LEFT JOIN vouchers v ON v.id = l.voucher_id AND v.status = 'POSTED'
-         WHERE a.company_id = ?1
-         GROUP BY a.id
-         ORDER BY g.sort_order, a.name COLLATE NOCASE",
+/// The chart of accounts as one pre-order list: each group followed by its
+/// subgroups and then its own ledgers.
+///
+/// `tree` is the same recursive read `list_account_groups` uses, so a group's
+/// `sort_path` sorts the statement the way the Accounts screen reads it.
+/// `closure` pairs every group with every descendant, so a ledger lands in each
+/// ancestor's sum exactly once and a parent total never includes a child total.
+/// `?3` and `?4` bound the voucher date; passing `NULL` reads the whole book.
+const ACCOUNT_TREE_SQL: &str = "
+WITH RECURSIVE tree(id, parent_id, name, nature, sort_order, depth, sort_path) AS (
+  SELECT id, parent_id, name, nature, sort_order, 0,
+         printf('%08d.%08d', sort_order, id)
+  FROM account_groups
+  WHERE company_id = ?1 AND parent_id IS NULL
+
+  UNION ALL
+
+  SELECT g.id, g.parent_id, g.name, g.nature, g.sort_order, t.depth + 1,
+         t.sort_path || '.' || printf('%08d.%08d', g.sort_order, g.id)
+  FROM account_groups g
+  JOIN tree t ON g.parent_id = t.id
+  WHERE g.company_id = ?1 AND t.depth < ?2
+),
+closure(ancestor_id, descendant_id) AS (
+  SELECT id, id FROM tree
+
+  UNION ALL
+
+  SELECT c.ancestor_id, t.id
+  FROM closure c
+  JOIN tree t ON t.parent_id = c.descendant_id
+),
+ledger_balance(id, name, group_id, type, debit_minor, credit_minor) AS (
+  SELECT a.id, a.name, a.group_id, a.type,
+         CASE WHEN a.opening_balance_side = 'DEBIT' THEN a.opening_balance_minor ELSE 0 END
+           + COALESCE(SUM(CASE WHEN v.id IS NOT NULL THEN l.debit_minor ELSE 0 END), 0),
+         CASE WHEN a.opening_balance_side = 'CREDIT' THEN a.opening_balance_minor ELSE 0 END
+           + COALESCE(SUM(CASE WHEN v.id IS NOT NULL THEN l.credit_minor ELSE 0 END), 0)
+  FROM accounts a
+  LEFT JOIN ledger_lines l ON l.account_id = a.id
+  LEFT JOIN vouchers v ON v.id = l.voucher_id AND v.status = 'POSTED'
+    AND (?3 IS NULL OR v.voucher_date BETWEEN ?3 AND ?4)
+  WHERE a.company_id = ?1
+  GROUP BY a.id
+),
+rollup(group_id, debit_minor, credit_minor) AS (
+  SELECT c.ancestor_id, SUM(b.debit_minor), SUM(b.credit_minor)
+  FROM closure c
+  JOIN ledger_balance b ON b.group_id = c.descendant_id
+  GROUP BY c.ancestor_id
+)
+SELECT r.is_group, r.id, r.group_id, r.name, r.group_name, r.type, r.depth,
+       r.debit_minor, r.credit_minor, r.rollup_debit_minor, r.rollup_credit_minor
+FROM (
+  SELECT 0 AS is_group, b.id AS id, NULL AS group_id, b.name AS name, t.name AS group_name,
+         b.type AS type, t.depth + 1 AS depth,
+         b.debit_minor AS debit_minor, b.credit_minor AS credit_minor,
+         0 AS rollup_debit_minor, 0 AS rollup_credit_minor,
+         t.sort_path || '~' || b.name AS sort_key
+  FROM ledger_balance b
+  JOIN tree t ON t.id = b.group_id
+
+  UNION ALL
+
+  SELECT 1, NULL, t.id, t.name, t.name, t.nature, t.depth,
+         0, 0, r.debit_minor, r.credit_minor, t.sort_path
+  FROM tree t
+  JOIN rollup r ON r.group_id = t.id
+) AS r
+ORDER BY r.sort_key COLLATE NOCASE";
+
+fn account_tree(
+    conn: &Connection,
+    company_id: i64,
+    from: Option<&str>,
+    to: Option<&str>,
+) -> AppResult<Vec<AccountReportRow>> {
+    let mut stmt = conn.prepare(ACCOUNT_TREE_SQL)?;
+    let rows = stmt.query_map(
+        params![company_id, READ_DEPTH_GUARD, from, to],
+        map_report_row,
     )?;
-    let rows = stmt.query_map(params![company_id], map_account_balance)?;
     let mut out = Vec::new();
     for row in rows {
         out.push(row?);
     }
     Ok(out)
+}
+
+pub fn trial_balance(conn: &Connection, company_id: i64) -> AppResult<Vec<AccountReportRow>> {
+    account_tree(conn, company_id, None, None)
 }
 
 pub fn period_balances(
@@ -218,28 +347,8 @@ pub fn period_balances(
     company_id: i64,
     from: &str,
     to: &str,
-) -> AppResult<Vec<AccountBalance>> {
-    let mut stmt = conn.prepare(
-        "SELECT a.id, a.name, g.name AS group_name, a.type,
-           CASE WHEN a.opening_balance_side = 'DEBIT' THEN a.opening_balance_minor ELSE 0 END
-             + COALESCE(SUM(CASE WHEN v.id IS NOT NULL THEN l.debit_minor ELSE 0 END), 0) AS debit_minor,
-           CASE WHEN a.opening_balance_side = 'CREDIT' THEN a.opening_balance_minor ELSE 0 END
-             + COALESCE(SUM(CASE WHEN v.id IS NOT NULL THEN l.credit_minor ELSE 0 END), 0) AS credit_minor
-         FROM accounts a
-         JOIN account_groups g ON g.id = a.group_id
-         LEFT JOIN ledger_lines l ON l.account_id = a.id
-         LEFT JOIN vouchers v ON v.id = l.voucher_id AND v.status = 'POSTED'
-           AND v.voucher_date BETWEEN ?1 AND ?2
-         WHERE a.company_id = ?3
-         GROUP BY a.id
-         ORDER BY g.sort_order, a.name COLLATE NOCASE",
-    )?;
-    let rows = stmt.query_map(params![from, to, company_id], map_account_balance)?;
-    let mut out = Vec::new();
-    for row in rows {
-        out.push(row?);
-    }
-    Ok(out)
+) -> AppResult<Vec<AccountReportRow>> {
+    account_tree(conn, company_id, Some(from), Some(to))
 }
 
 /// Income and expense movement per calendar month, from posted ledger lines.

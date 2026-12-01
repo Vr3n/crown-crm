@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { ReportsPage } from '@/features/reports/pages/ReportsPage'
@@ -29,6 +29,49 @@ const TRIAL_BALANCE: TrialBalanceRow[] = [
   { id: 1, name: 'Cash', groupName: 'Current assets', type: 'ASSET', debitMinor: 100000, creditMinor: 0 },
   { id: 2, name: 'Bank', groupName: 'Current assets', type: 'ASSET', debitMinor: 25000, creditMinor: 0 },
   { id: 3, name: 'Sales', groupName: 'Income', type: 'INCOME', debitMinor: 0, creditMinor: 125000 }
+]
+
+const TRIAL_BALANCE_TREE: TrialBalanceRow[] = [
+  {
+    id: null,
+    groupId: 10,
+    name: 'Current assets',
+    groupName: 'Current assets',
+    type: 'ASSET',
+    isGroup: true,
+    depth: 0,
+    debitMinor: 0,
+    creditMinor: 0,
+    rollupDebitMinor: 125000,
+    rollupCreditMinor: 0
+  },
+  {
+    id: 1,
+    name: 'Cash',
+    groupName: 'Current assets',
+    type: 'ASSET',
+    depth: 1,
+    debitMinor: 100000,
+    creditMinor: 0
+  },
+  {
+    id: 2,
+    name: 'Bank',
+    groupName: 'Current assets',
+    type: 'ASSET',
+    depth: 1,
+    debitMinor: 25000,
+    creditMinor: 0
+  },
+  {
+    id: 3,
+    name: 'Sales',
+    groupName: 'Income',
+    type: 'INCOME',
+    depth: 0,
+    debitMinor: 0,
+    creditMinor: 125000
+  }
 ]
 
 function renderPage(kind: 'balance-sheet' | 'trial-balance'): ReturnType<typeof render> {
@@ -88,5 +131,36 @@ describe('trial balance structure', () => {
     expect(within(summary).getAllByText(/1,250/).length).toBeGreaterThan(0)
 
     expect(screen.getByText('Debits equal credits.')).toBeInTheDocument()
+  })
+
+  it('renders a group row above its ledgers and collapses it without moving the total', async () => {
+    mockReports({ trialBalance: vi.fn().mockResolvedValue(TRIAL_BALANCE_TREE) })
+    const { container } = renderPage('trial-balance')
+
+    expect(await screen.findByText('Bank')).toBeInTheDocument()
+    const table = container.querySelector('table.report-table') as HTMLElement
+    expect(table).not.toBeNull()
+
+    const group = table.querySelector('tr[data-tree-group="true"]') as HTMLElement
+    expect(group).not.toBeNull()
+    expect(within(group).getByText('Current assets')).toBeInTheDocument()
+    expect(within(group).getByText('₹1,250.00')).toBeInTheDocument()
+
+    fireEvent.click(within(table).getByRole('button', { name: 'Collapse Current assets' }))
+
+    expect(within(table).queryByText('Cash')).not.toBeInTheDocument()
+    expect(within(table).queryByText('Bank')).not.toBeInTheDocument()
+    expect(within(table).getByText('Current assets')).toBeInTheDocument()
+    const footer = table.querySelector('tfoot') as HTMLElement
+    expect([...footer.querySelectorAll('td')].map((cell) => cell.textContent)).toEqual([
+      'Total',
+      '',
+      '₹1,250.00',
+      '₹1,250.00'
+    ])
+    expect(within(table).getByRole('button', { name: 'Expand Current assets' })).toHaveAttribute(
+      'aria-expanded',
+      'false'
+    )
   })
 })

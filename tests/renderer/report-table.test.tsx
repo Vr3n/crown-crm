@@ -140,4 +140,79 @@ describe('ReportTable', () => {
     expect(screen.getByText('Post an invoice.')).toBeInTheDocument()
     expect(screen.queryByRole('table')).not.toBeInTheDocument()
   })
+
+  const TREE_ROWS = [
+    {
+      id: 1,
+      isGroup: true,
+      depth: 0,
+      screenOnly: true,
+      cells: ['Office', '₹1,250.00']
+    },
+    { id: 11, depth: 1, cells: ['Rent', '₹1,000.00'] },
+    { id: 12, depth: 1, cells: ['Cabs', '₹250.00'] }
+  ]
+
+  it('indents by depth and sets a group row in bold', () => {
+    renderTable({
+      head: ['Account', 'Amount'],
+      rows: TREE_ROWS,
+      numeric: [1],
+      footer: ['Total', '₹1,250.00']
+    })
+
+    const group = screen.getByText('Office').closest('tr') as HTMLElement
+    expect(group.className).toContain('font-semibold')
+    expect(group).toHaveAttribute('data-tree-group', 'true')
+    expect(group).toHaveAttribute('data-depth', '0')
+
+    const ledger = screen.getByText('Rent').closest('tr') as HTMLElement
+    expect(ledger.className).not.toContain('font-semibold')
+    expect(ledger).toHaveAttribute('data-depth', '1')
+    const ledgerCell = screen.getByText('Rent').closest('td') as HTMLElement
+    expect(ledgerCell.style.paddingLeft).toBe('28px')
+  })
+
+  it('collapses a group without touching the total', () => {
+    const { container } = renderTable({
+      head: ['Account', 'Amount'],
+      rows: TREE_ROWS,
+      numeric: [1],
+      footer: ['Total', '₹1,250.00']
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse Office' }))
+
+    expect(screen.queryByText('Rent')).not.toBeInTheDocument()
+    expect(screen.queryByText('Cabs')).not.toBeInTheDocument()
+    expect(screen.getByText('Office')).toBeInTheDocument()
+    expect(container.querySelector('tfoot td:last-child')?.textContent).toBe('₹1,250.00')
+    expect(screen.getByRole('button', { name: 'Expand Office' })).toHaveAttribute(
+      'aria-expanded',
+      'false'
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Office' }))
+    expect(screen.getByText('Rent')).toBeInTheDocument()
+  })
+
+  it('exports the ledger rows a collapsed group hides on screen', async () => {
+    const exportCsv = vi.fn().mockResolvedValue({ saved: true })
+    window.api = { exportCsv } as unknown as typeof window.api
+    renderTable({
+      head: ['Account', 'Amount'],
+      rows: TREE_ROWS,
+      numeric: [1],
+      footer: ['Total', '₹1,250.00']
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse Office' }))
+    fireEvent.click(screen.getByRole('button', { name: /CSV/ }))
+    await waitFor(() => expect(exportCsv).toHaveBeenCalledTimes(1))
+
+    const csv = exportCsv.mock.calls[0][0].csv as string
+    expect(csv).toContain('Rent')
+    expect(csv).toContain('Cabs')
+    expect(csv).not.toContain('Office,')
+  })
 })
