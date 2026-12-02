@@ -109,7 +109,7 @@ function SummaryCell({
   hint?: string
 }): React.JSX.Element {
   return (
-    <div className="border-r border-border bg-card px-3 py-2 last:border-r-0">
+    <div className="bg-card px-3 py-2">
       <div className="font-mono text-[0.625rem] uppercase tracking-[0.12em] text-muted-foreground">
         {label}
       </div>
@@ -461,7 +461,7 @@ function Report({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="grid shrink-0 grid-cols-2 border-b border-border sm:grid-cols-3 xl:grid-cols-6">
+      <div className="grid shrink-0 grid-cols-2 gap-px border-b border-border bg-border sm:grid-cols-3 xl:grid-cols-6">
         <SummaryCell
           label="Recorded"
           value={formatMs(analysis.durationMs)}
