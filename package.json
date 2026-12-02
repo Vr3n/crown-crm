@@ -33,7 +33,10 @@
     "logs:dev": "node scripts/logs.mjs tail --dev --follow",
     "logs:release": "node scripts/logs.mjs tail --release --follow",
     "debug": "node scripts/debug.mjs",
-    "debug:mcp": "node scripts/debug-mcp.mjs"
+    "debug:mcp": "node scripts/debug-mcp.mjs",
+    "dev:bills-eda": "node scripts/bills-eda.mjs",
+    "dev:synth": "node scripts/synth-bills.mjs",
+    "dev:seed": "node scripts/seed-synth.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.12.4",
