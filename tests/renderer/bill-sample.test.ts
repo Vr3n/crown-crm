@@ -55,7 +55,9 @@ function planFor(
       items,
       partyResolutions: {},
       companyStateCode: '27',
-      roundOffMode: 'INVOICE'
+      roundOffMode: 'INVOICE',
+      fileFy: '',
+      outOfFyChoices: {}
     })
   }
 }

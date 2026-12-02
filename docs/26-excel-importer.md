@@ -606,3 +606,61 @@ saved values for review. Saving the form marks onboarding complete.
 - `tests/renderer/excel-import-page.test.tsx` drives the real page through an
   onboarding sales import and asserts the recorded numbering update.
 
+## 14. Bills outside the file's financial year
+
+A yearly register can hold a stray bill dated in the next or previous year. The
+importer sets that bill aside instead of posting it into the wrong year.
+
+### Detection
+
+`src/shared/excel-import/financial-year.ts` has two pure helpers:
+
+- `financialYearOfDate` reads a `YYYY-MM-DD` date into its April to March year.
+  `2025-04-02` is `2025-26`; `2025-03-31` is `2024-25`. An invalid date is `''`.
+- `financialYearFromFileName` reads the year the file name encodes. It accepts
+  `2024-25` or `2025-26` anywhere, a month and year such as `APRIL 2019`,
+  `JANUARY-18` or `DECEMBER-17`, and a bare `2019`. It returns `''` when the
+  name carries no year, and it does not read a date such as `2025-04-02` as a
+  year label.
+
+`FILE_LOADED` stores the detected year in `state.fileFy`. An empty year means
+unknown, and nothing is flagged. The range step shows **Financial year of this
+file** so the user can correct it; changing it rebuilds the plan.
+
+### The two choices
+
+Every bill whose `financialYear` differs from `fileFy` appears in
+`plan.outOfFyBills` with its own resolution. The review shows a panel with the
+bill number, party, date and actual year, and two choices per bill:
+
+- **Move to {year}** keeps the bill, its date and its printed number. The post
+  payload uses that date, so the bill lands in the year it belongs to. Nothing
+  is renumbered.
+- **Discard** removes the bill from `plan.bills`, so it is not posted and its
+  lines and total leave the plan stats. The panel keeps showing it so the
+  choice can be changed.
+
+Neither choice is a row error or warning. They are a dedicated confirmation set,
+so **Rows to check** stays about the source rows.
+
+### The guard
+
+`plan.canImport` requires at least one bill, no blocked bills, and a choice for
+every out-of-year bill. Until then the primary button stays disabled and
+`blockingReason` says, for example, "Choose move or discard for 2 bills dated
+outside 2024-25."
+
+Discarded bills are absent from `plan.bills`. The onboarding sales numbering is
+derived from those bills, so a discarded reference cannot raise the derived
+start number. Shifted bills do count, as they are imported.
+
+### Tests
+
+- `tests/shared/excel-import.test.ts` covers both helpers, the out-of-year set,
+  the blocking reason, the shift and discard partitions, and a discarded
+  reference not raising the derived sales start.
+- `tests/shared/excel-import-machine.test.ts` covers the file year read from the
+  name, the out-of-year event, and reset.
+- `tests/renderer/excel-import-page.test.tsx` uploads a 2024-25 file with a
+  2025-04-02 bill, checks the panel and the disabled import, then moves and
+  discards the bill and checks the plan changes.

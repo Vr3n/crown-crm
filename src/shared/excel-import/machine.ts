@@ -1,4 +1,5 @@
 import { autoMap, mappingBlockedReason } from './automap'
+import { financialYearFromFileName } from './financial-year'
 import { detectHeaderRow, suggestTableRange } from './parse'
 import type {
   BillRun,
@@ -9,6 +10,7 @@ import type {
   ImportOptions,
   ImportPlan,
   ImportTarget,
+  OutOfFyResolution,
   PartyResolution,
   PartyResolutionMap,
   PostingState,
@@ -30,6 +32,8 @@ export interface ImportState {
   headerRow: number | null
   mapping: FieldMapping
   options: ImportOptions
+  fileFy: string
+  outOfFyChoices: Record<string, OutOfFyResolution>
   plan: ImportPlan | null
   partyResolutions: PartyResolutionMap
   posting: PostingState | null
@@ -47,6 +51,8 @@ export type ImportEvent =
   | { type: 'SET_MAPPING'; field: FieldKey; column: number }
   | { type: 'CLEAR_MAPPING'; field: FieldKey }
   | { type: 'SET_OPTION'; key: keyof ImportOptions; value: boolean }
+  | { type: 'SET_FILE_FY'; fileFy: string }
+  | { type: 'SET_OUT_OF_FY'; key: string; resolution: OutOfFyResolution }
   | { type: 'SET_PLAN'; plan: ImportPlan }
   | { type: 'SET_PARTY_RESOLUTION'; key: string; resolution: PartyResolution }
   | { type: 'NEXT' }
@@ -75,6 +81,8 @@ export function createInitialState(target: ImportTarget = 'PURCHASE'): ImportSta
     headerRow: null,
     mapping: {},
     options: { ...DEFAULT_OPTIONS },
+    fileFy: '',
+    outOfFyChoices: {},
     plan: null,
     partyResolutions: {},
     posting: null,
@@ -191,6 +199,8 @@ export function importReducer(state: ImportState, event: ImportEvent): ImportSta
         selection: range,
         headerRow: detectHeaderRow(first.rows, range, state.target),
         mapping: {},
+        fileFy: financialYearFromFileName(event.file.fileName),
+        outOfFyChoices: {},
         plan: null,
         partyResolutions: {},
         posting: null,
@@ -263,6 +273,21 @@ export function importReducer(state: ImportState, event: ImportEvent): ImportSta
       return {
         ...state,
         options: { ...state.options, [event.key]: event.value },
+        plan: null
+      }
+
+    case 'SET_FILE_FY':
+      return {
+        ...state,
+        fileFy: event.fileFy,
+        outOfFyChoices: {},
+        plan: null
+      }
+
+    case 'SET_OUT_OF_FY':
+      return {
+        ...state,
+        outOfFyChoices: { ...state.outOfFyChoices, [event.key]: event.resolution },
         plan: null
       }
 

@@ -11,6 +11,10 @@ import {
   requestIdFor,
   type BuildPlanInput
 } from '../../src/shared/excel-import/plan'
+import {
+  financialYearFromFileName,
+  financialYearOfDate
+} from '../../src/shared/excel-import/financial-year'
 import { groupKey, planGroups, readGroupSheet } from '../../src/shared/excel-import/groups'
 import {
   normalizePartyName,
@@ -22,11 +26,13 @@ import {
   rangeAddress
 } from '../../src/shared/excel-import/parse'
 import { DEFAULT_OPTIONS } from '../../src/shared/excel-import/types'
+import { deriveNumberingFromReferences } from '../../src/shared/numbering'
 import type {
   CellValue,
   ImportOptions,
   ImportPlan,
   ImportTarget,
+  OutOfFyResolution,
   PartyResolutionMap,
   SheetData,
   SourceGroup
@@ -55,7 +61,9 @@ function planFor(
   target: ImportTarget,
   options: Partial<ImportOptions> = {},
   partyResolutions: PartyResolutionMap = {},
-  extra: Pick<BuildPlanInput, 'sourceGroups' | 'existingGroups'> = {}
+  extra: Partial<
+    Pick<BuildPlanInput, 'sourceGroups' | 'existingGroups' | 'fileFy' | 'outOfFyChoices'>
+  > = {}
 ): ImportPlan {
   const range = suggestTableRange(sheet.rows, sheet.name, target)
   const headerRow = detectHeaderRow(sheet.rows, range, target)
@@ -72,6 +80,8 @@ function planFor(
     partyResolutions,
     companyStateCode: '27',
     roundOffMode: 'INVOICE',
+    fileFy: '',
+    outOfFyChoices: {},
     ...extra
   })
 }
@@ -109,6 +119,31 @@ describe('cell parsing', () => {
     expect(rangeAddress({ sheet: 'S', startRow: 3, startCol: 0, endRow: 14, endCol: 11 })).toBe(
       'A4:L15'
     )
+  })
+})
+
+describe('financial year detection', () => {
+  it('maps a date to the April to March year it belongs to', () => {
+    expect(financialYearOfDate('2025-04-02')).toBe('2025-26')
+    expect(financialYearOfDate('2025-03-31')).toBe('2024-25')
+    expect(financialYearOfDate('2024-12-31')).toBe('2024-25')
+    expect(financialYearOfDate('')).toBe('')
+    expect(financialYearOfDate('2025-13-01')).toBe('')
+    expect(financialYearOfDate('not-a-date')).toBe('')
+  })
+
+  it('reads the year shapes a file name may carry', () => {
+    expect(financialYearFromFileName('synthetic-bills-2024-25.xlsx')).toBe('2024-25')
+    expect(financialYearFromFileName('sales 2025-26.xlsx')).toBe('2025-26')
+    expect(financialYearFromFileName('bills APRIL 2019.xlsx')).toBe('2019-20')
+    expect(financialYearFromFileName('JANUARY-18.xlsx')).toBe('2017-18')
+    expect(financialYearFromFileName('DECEMBER-17.xlsx')).toBe('2017-18')
+    expect(financialYearFromFileName('bills 2019.xlsx')).toBe('2019-20')
+    expect(financialYearFromFileName('bills.xlsx')).toBe('')
+  })
+
+  it('does not read a date in the name as a year label', () => {
+    expect(financialYearFromFileName('bills-2025-04-02.xlsx')).toBe('')
   })
 })
 
@@ -274,6 +309,104 @@ describe('building a purchase plan', () => {
     )
     expect(plan.canImport).toBe(true)
     expect(plan.newParties.map((row) => row.name)).toContain('New Supplier Co')
+  })
+})
+
+describe('bills outside the file financial year', () => {
+  function outsideSheet(): SheetData {
+    const rows: CellValue[][] = [
+      ['Bill No', 'Date', 'Supplier', 'Item', 'Qty', 'Rate', 'GST %'],
+      ['SH-1', '05-04-2024', 'Sharma Traders', 'SSD 256GB', 1, 100, 18],
+      ['SH-2', '02-04-2025', 'Sharma Traders', 'SSD 256GB', 1, 200, 18],
+      ['SH-3', '31-03-2025', 'Sharma Traders', 'SSD 256GB', 1, 300, 18]
+    ]
+    return { name: 'Outside', rows, rowCount: rows.length, colCount: 7 }
+  }
+
+  function planWithChoice(resolution: OutOfFyResolution): ImportPlan {
+    const base = planFor(outsideSheet(), 'PURCHASE', {}, {}, { fileFy: '2024-25' })
+    const key = base.outOfFyBills[0].key
+    return planFor(outsideSheet(), 'PURCHASE', {}, {}, {
+      fileFy: '2024-25',
+      outOfFyChoices: { [key]: resolution }
+    })
+  }
+
+  it('sets aside a bill dated in another year and blocks until it is chosen', () => {
+    const plan = planFor(outsideSheet(), 'PURCHASE', {}, {}, { fileFy: '2024-25' })
+    expect(plan.outOfFyBills).toHaveLength(1)
+    expect(plan.outOfFyBills[0].bill.billNo).toBe('SH-2')
+    expect(plan.outOfFyBills[0].bill.financialYear).toBe('2025-26')
+    expect(plan.outOfFyBills[0].resolution).toBeNull()
+    expect(plan.stats.outOfFy).toBe(1)
+    expect(plan.stats.outOfFyResolved).toBe(0)
+    expect(plan.canImport).toBe(false)
+    expect(plan.blockingReason).toBe('Choose move or discard for 1 bill dated outside 2024-25.')
+  })
+
+  it('does not flag a bill dated inside the file year', () => {
+    const plan = planFor(outsideSheet(), 'PURCHASE', {}, {}, { fileFy: '2024-25' })
+    const inside = plan.bills.filter((bill) => bill.billNo === 'SH-1' || bill.billNo === 'SH-3')
+    expect(inside).toHaveLength(2)
+    expect(inside.every((bill) => !bill.outOfFileFy)).toBe(true)
+    expect(inside.map((bill) => bill.financialYear)).toEqual(['2024-25', '2024-25'])
+  })
+
+  it('ignores an incomplete file year instead of flagging every bill', () => {
+    const plan = planFor(outsideSheet(), 'PURCHASE', {}, {}, { fileFy: '2024' })
+    expect(plan.outOfFyBills).toEqual([])
+    expect(plan.canImport).toBe(true)
+  })
+
+  it('keeps a moved bill with its own date and year and allows the import', () => {
+    const plan = planWithChoice('shift')
+    expect(plan.canImport).toBe(true)
+    expect(plan.outOfFyBills[0].resolution).toBe('shift')
+    expect(plan.stats.outOfFyResolved).toBe(1)
+    expect(plan.stats.bills).toBe(3)
+    const bill = plan.bills.find((row) => row.billNo === 'SH-2')
+    expect(bill?.date).toBe('2025-04-02')
+    expect(bill?.financialYear).toBe('2025-26')
+  })
+
+  it('discards a bill from the plan, its lines and its total', () => {
+    const plan = planWithChoice('discard')
+    expect(plan.canImport).toBe(true)
+    expect(plan.outOfFyBills[0].resolution).toBe('discard')
+    expect(plan.bills.map((bill) => bill.billNo)).toEqual(['SH-1', 'SH-3'])
+    expect(plan.stats.bills).toBe(2)
+    expect(plan.stats.lines).toBe(2)
+    expect(plan.stats.totalMinor).toBe(47_200)
+    expect(plan.stats.outOfFyResolved).toBe(1)
+  })
+
+  it('keeps a discarded reference out of the derived sales start number', () => {
+    const rows: CellValue[][] = [
+      ['Invoice No', 'Date', 'Customer', 'Item', 'Qty', 'Rate', 'GST %'],
+      ['INV/2024-25/0001', '05-04-2024', 'Walk-in Customer', 'SSD 256GB', 1, 100, 18],
+      ['INV/2024-25/0002', '06-04-2024', 'Walk-in Customer', 'SSD 256GB', 1, 100, 18],
+      ['INV/2025-26/0009', '02-04-2025', 'Walk-in Customer', 'SSD 256GB', 1, 100, 18]
+    ]
+    const sheet: SheetData = { name: 'Sales', rows, rowCount: rows.length, colCount: 7 }
+    const base = planFor(sheet, 'SALES', {}, {}, { fileFy: '2024-25' })
+    const key = base.outOfFyBills[0].key
+    const plan = planFor(sheet, 'SALES', {}, {}, {
+      fileFy: '2024-25',
+      outOfFyChoices: { [key]: 'discard' }
+    })
+    const references = plan.bills
+      .map((bill) => bill.billNo)
+      .filter((billNo): billNo is string => Boolean(billNo))
+    const derived = deriveNumberingFromReferences(references, {
+      series: 'INV',
+      prefix: 'INV/',
+      suffix: '',
+      padding: 4,
+      startNumber: 1,
+      resetPeriod: 'YEARLY',
+      manualOverride: false
+    })
+    expect(derived.setting.startNumber).toBe(3)
   })
 })
 

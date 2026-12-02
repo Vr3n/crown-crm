@@ -2,6 +2,7 @@ import type { AccountGroupRow, ItemRow, PartyRow } from '../contracts/masters'
 import type { PostVoucherInput } from '../contracts/vouchers'
 import { applyBps, roundHalfUpDiv, splitInclusivePrice } from '../price'
 import { autoMap } from './automap'
+import { financialYearOfDate } from './financial-year'
 import { groupKey, planGroups } from './groups'
 import {
   cellText,
@@ -26,6 +27,8 @@ import type {
   ImportTarget,
   NewItem,
   NewParty,
+  OutOfFyBill,
+  OutOfFyResolution,
   ParsedRow,
   PartyResolutionMap,
   RowIssue,
@@ -44,6 +47,9 @@ export interface BuildPlanInput {
   partyResolutions: PartyResolutionMap
   companyStateCode: string
   roundOffMode: string
+  /** The financial year the file name encodes, '' when unknown. */
+  fileFy: string
+  outOfFyChoices: Record<string, OutOfFyResolution>
   /** The group sheet, when the workbook has one. */
   sourceGroups?: SourceGroup[]
   /** The company's groups, so a duplicate name is reused instead of created. */
@@ -509,8 +515,11 @@ export function buildPlan(input: BuildPlanInput): ImportPlan {
     items,
     partyResolutions,
     companyStateCode,
-    roundOffMode
+    roundOffMode,
+    fileFy,
+    outOfFyChoices
   } = input
+  const fileYear = /^\d{4}-\d{2}$/.test(fileFy) ? fileFy : ''
   const itemIndex = buildItemIndex(items)
   const rows = parseRows(input, itemIndex)
   const groupPlan = planGroups(input.sourceGroups ?? [], input.existingGroups ?? [])
@@ -522,8 +531,7 @@ export function buildPlan(input: BuildPlanInput): ImportPlan {
   const planIssues: RowIssue[] = groupPlan.flatMap((group) => group.issues)
   const newParties = new Map<string, NewParty>()
   const newItems = new Map<string, NewItem>()
-  let freeTextLines = 0
-  let unmatchedItemLines = 0
+  const unmatchedByBill = new Map<string, number>()
 
   if (mapping.gst === undefined) {
     planIssues.push({
@@ -722,6 +730,7 @@ export function buildPlan(input: BuildPlanInput): ImportPlan {
     const creditDays = party && party.creditDays > 0 ? party.creditDays : 30
     const dueDate = first.dueDate ?? (first.date ? addDays(first.date, creditDays) : null)
 
+    let billUnmatchedItems = 0
     const lines: ImportLine[] = groupRows.map((row) => {
       const matchedItem = row.itemName ? findItem(itemIndex, row.itemName) : null
       let newItem: string | null = null
@@ -736,12 +745,12 @@ export function buildPlan(input: BuildPlanInput): ImportPlan {
             })
           }
         } else {
-          unmatchedItemLines += 1
+          billUnmatchedItems += 1
         }
       }
-      if (!matchedItem && !newItem) freeTextLines += 1
       return computeLine(row, matchedItem, newItem, intraState)
     })
+    unmatchedByBill.set(key, billUnmatchedItems)
 
     const taxableMinor = lines.reduce((sum, line) => sum + line.taxableMinor, 0)
     const cgstMinor = lines.reduce((sum, line) => sum + line.cgstMinor, 0)
@@ -761,10 +770,14 @@ export function buildPlan(input: BuildPlanInput): ImportPlan {
     }
 
     const blocked = billIssues.some((issue) => issue.severity === 'error') || lines.length === 0
+    const financialYear = first.date ? financialYearOfDate(first.date) : ''
     bills.push({
       key,
       billNo: first.billNo,
       date: first.date,
+      financialYear,
+      outOfFileFy:
+        Boolean(fileYear) && financialYear !== '' && financialYear !== fileYear,
       dueDate,
       partyName,
       partyGstin,
@@ -786,6 +799,22 @@ export function buildPlan(input: BuildPlanInput): ImportPlan {
     })
   }
 
+  const outOfFyBills: OutOfFyBill[] = []
+  const includedBills: ImportBill[] = []
+  for (const bill of bills) {
+    if (!bill.outOfFileFy) {
+      includedBills.push(bill)
+      continue
+    }
+    const resolution = outOfFyChoices[bill.key] ?? null
+    outOfFyBills.push({ key: bill.key, bill, resolution })
+    if (resolution !== 'discard') includedBills.push(bill)
+  }
+
+  const unmatchedItemLines = includedBills.reduce(
+    (sum, bill) => sum + (unmatchedByBill.get(bill.key) ?? 0),
+    0
+  )
   if (unmatchedItemLines > 0) {
     planIssues.push({
       rowNumber: 0,
@@ -797,45 +826,72 @@ export function buildPlan(input: BuildPlanInput): ImportPlan {
     })
   }
 
-  const issues = [...planIssues, ...bills.flatMap((bill) => bill.issues)]
+  const issues = [...planIssues, ...includedBills.flatMap((bill) => bill.issues)]
   issues.sort((a, b) => {
     if (a.severity !== b.severity) return a.severity === 'error' ? -1 : 1
     return a.rowNumber - b.rowNumber
   })
 
+  const includedPartyKeys = new Set(
+    includedBills
+      .filter((bill) => bill.partyAction === 'create')
+      .map((bill) => partyKey(bill.partyName, bill.partyGstin))
+  )
+  const includedItemKeys = new Set(
+    includedBills
+      .flatMap((bill) => bill.lines.map((line) => line.newItemKey))
+      .filter((key): key is string => Boolean(key))
+  )
+  const planNewParties = [...newParties.values()].filter((party) =>
+    includedPartyKeys.has(party.key)
+  )
+  const planNewItems = [...newItems.values()].filter((item) => includedItemKeys.has(item.key))
+  const freeTextLines = includedBills.reduce(
+    (sum, bill) =>
+      sum + bill.lines.filter((line) => !line.itemId && !line.newItemKey).length,
+    0
+  )
+  const unresolvedOutOfFy = outOfFyBills.filter((row) => row.resolution === null)
+
   const stats: ImportStats = {
-    bills: bills.length,
-    lines: bills.reduce((sum, bill) => sum + bill.lines.length, 0),
-    totalMinor: bills.reduce((sum, bill) => sum + bill.totalMinor, 0),
+    bills: includedBills.length,
+    lines: includedBills.reduce((sum, bill) => sum + bill.lines.length, 0),
+    totalMinor: includedBills.reduce((sum, bill) => sum + bill.totalMinor, 0),
     errors: issues.filter((issue) => issue.severity === 'error').length,
     warnings: issues.filter((issue) => issue.severity === 'warning').length,
-    readyBills: bills.filter((bill) => bill.status === 'ready').length,
-    blockedBills: bills.filter((bill) => bill.status === 'blocked').length,
-    newParties: newParties.size,
-    newItems: newItems.size,
+    readyBills: includedBills.filter((bill) => bill.status === 'ready').length,
+    blockedBills: includedBills.filter((bill) => bill.status === 'blocked').length,
+    outOfFy: outOfFyBills.length,
+    outOfFyResolved: outOfFyBills.length - unresolvedOutOfFy.length,
+    newParties: planNewParties.length,
+    newItems: planNewItems.length,
     newGroups: groupPlan.filter((group) => group.status === 'create').length,
     reusedGroups: groupPlan.filter((group) => group.status === 'reuse').length,
     blockedGroups: groupPlan.filter((group) => group.status === 'blocked').length,
     freeTextLines
   }
 
-  const canImport = bills.length > 0 && stats.blockedBills === 0
+  const canImport =
+    includedBills.length > 0 && stats.blockedBills === 0 && unresolvedOutOfFy.length === 0
   const firstError = issues.find((issue) => issue.severity === 'error')
   const blockingReason = canImport
     ? null
-    : bills.length === 0
-      ? 'No rows to import. Check the selected range.'
-      : firstError
-        ? `Fix ${stats.blockedBills} bill${stats.blockedBills === 1 ? '' : 's'} before importing. ${firstError.message}`
-        : 'No bill is ready to import.'
+    : unresolvedOutOfFy.length > 0
+      ? `Choose move or discard for ${unresolvedOutOfFy.length} bill${unresolvedOutOfFy.length === 1 ? '' : 's'} dated outside ${fileYear}.`
+      : includedBills.length === 0
+        ? 'No rows to import. Check the selected range.'
+        : firstError
+          ? `Fix ${stats.blockedBills} bill${stats.blockedBills === 1 ? '' : 's'} before importing. ${firstError.message}`
+          : 'No bill is ready to import.'
 
   return {
     target,
-    bills,
+    bills: includedBills,
+    outOfFyBills,
     groups: groupPlan,
     issues,
-    newParties: [...newParties.values()],
-    newItems: [...newItems.values()],
+    newParties: planNewParties,
+    newItems: planNewItems,
     stats,
     canImport,
     blockingReason

@@ -152,6 +152,8 @@ export function ExcelImportPage({
       partyResolutions: state.partyResolutions,
       companyStateCode: companyState,
       roundOffMode,
+      fileFy: state.fileFy,
+      outOfFyChoices: state.outOfFyChoices,
       sourceGroups,
       existingGroups: groupsQuery.data
     })
@@ -161,6 +163,7 @@ export function ExcelImportPage({
       lines: plan.stats.lines,
       errors: plan.stats.errors,
       warnings: plan.stats.warnings,
+      outOfFy: plan.stats.outOfFy,
       canImport: plan.canImport,
       newParties: plan.stats.newParties,
       newItems: plan.stats.newItems,
@@ -175,6 +178,8 @@ export function ExcelImportPage({
     state.headerRow,
     state.mapping,
     state.options,
+    state.fileFy,
+    state.outOfFyChoices,
     state.partyResolutions,
     partiesQuery.data,
     itemsQuery.data,
@@ -741,9 +746,11 @@ export function ExcelImportPage({
               }))}
               range={state.selection}
               headerRow={state.headerRow}
+              fileFy={state.fileFy}
               onSelectSheet={(name) => dispatch({ type: 'SELECT_SHEET', sheetName: name })}
               onRangeChange={(range) => dispatch({ type: 'SET_RANGE', range })}
               onHeaderRowChange={(headerRow) => dispatch({ type: 'SET_HEADER_ROW', headerRow })}
+              onFileFy={(fileFy) => dispatch({ type: 'SET_FILE_FY', fileFy })}
             />
           ) : null}
 
@@ -770,9 +777,13 @@ export function ExcelImportPage({
                 target={state.target}
                 parties={parties}
                 partiesError={loadFailed}
+                fileFy={state.fileFy}
                 resolutions={state.partyResolutions}
                 onResolution={(key, resolution) =>
                   dispatch({ type: 'SET_PARTY_RESOLUTION', key, resolution })
+                }
+                onOutOfFy={(key, resolution) =>
+                  dispatch({ type: 'SET_OUT_OF_FY', key, resolution })
                 }
                 onRetryLoad={() => {
                   void partiesQuery.refetch()

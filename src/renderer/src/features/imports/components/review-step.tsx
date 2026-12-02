@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react'
-import { AlertTriangle, FileWarning, RefreshCw } from 'lucide-react'
+import { AlertTriangle, CalendarClock, FileWarning, RefreshCw } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { PartyRow } from '@shared/contracts/masters'
 import type {
   ImportPlan,
   ImportTarget,
+  OutOfFyResolution,
   PartyResolution,
   PartyResolutionMap
 } from '@shared/excel-import/types'
@@ -21,16 +22,20 @@ export function ReviewStep({
   target,
   parties,
   partiesError,
+  fileFy,
   resolutions,
   onResolution,
+  onOutOfFy,
   onRetryLoad
 }: {
   plan: ImportPlan
   target: ImportTarget
   parties: PartyRow[]
   partiesError: boolean
+  fileFy: string
   resolutions: PartyResolutionMap
   onResolution: (key: string, resolution: PartyResolution) => void
+  onOutOfFy: (key: string, resolution: OutOfFyResolution) => void
   onRetryLoad: () => void
 }): React.JSX.Element {
   const [filter, setFilter] = useState<Filter>('all')
@@ -52,6 +57,69 @@ export function ReviewStep({
   return (
     <div className="flex flex-col gap-3">
       <ImportSummary plan={plan} />
+
+      {plan.outOfFyBills.length > 0 ? (
+        <section className="border border-warning/50 bg-warning-soft/20">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-warning/40 px-4 py-2.5">
+            <div className="flex items-center gap-2">
+              <CalendarClock className="size-4 text-warning" strokeWidth={1.75} />
+              <h2 className="text-[0.9375rem] font-semibold">Bills outside {fileFy}</h2>
+            </div>
+            <span className="text-[0.75rem] font-medium text-warning">
+              {plan.stats.outOfFyResolved} of {plan.outOfFyBills.length} chosen
+            </span>
+          </div>
+          <p className="border-b border-warning/30 px-4 py-2 text-[0.8125rem] leading-snug text-muted-foreground">
+            This file is for {fileFy}. Move posts the bill in the financial year of its date.
+            Discard leaves it out of this import.
+          </p>
+          <ul className="divide-y divide-border">
+            {plan.outOfFyBills.map(({ key, bill, resolution }) => (
+              <li
+                key={key}
+                className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+              >
+                <div className="min-w-0">
+                  <p className="truncate text-[0.875rem] font-medium">
+                    {bill.billNo ?? `Row ${bill.lines[0]?.rowNumber ?? ''}`}
+                  </p>
+                  <p className="mt-0.5 font-mono text-[0.75rem] text-muted-foreground">
+                    {bill.partyName} · {bill.date} · {bill.financialYear}
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    aria-pressed={resolution === 'shift'}
+                    onClick={() => onOutOfFy(key, 'shift')}
+                    className={cn(
+                      'border px-2.5 py-1.5 text-[0.8125rem] transition-colors',
+                      resolution === 'shift'
+                        ? 'border-primary bg-accent-soft font-medium text-primary'
+                        : 'border-border bg-background text-muted-foreground hover:bg-muted'
+                    )}
+                  >
+                    Move to {bill.financialYear}
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={resolution === 'discard'}
+                    onClick={() => onOutOfFy(key, 'discard')}
+                    className={cn(
+                      'border px-2.5 py-1.5 text-[0.8125rem] transition-colors',
+                      resolution === 'discard'
+                        ? 'border-primary bg-accent-soft font-medium text-primary'
+                        : 'border-border bg-background text-muted-foreground hover:bg-muted'
+                    )}
+                  >
+                    Discard
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
       <GroupPreview groups={plan.groups} />
 

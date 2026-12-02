@@ -218,17 +218,21 @@ export function RangeStep({
   sheets,
   range,
   headerRow,
+  fileFy,
   onSelectSheet,
   onRangeChange,
-  onHeaderRowChange
+  onHeaderRowChange,
+  onFileFy
 }: {
   sheet: SheetData
   sheets: { name: string; rowCount: number; colCount: number }[]
   range: CellRange
   headerRow: number | null
+  fileFy: string
   onSelectSheet: (name: string) => void
   onRangeChange: (range: CellRange) => void
   onHeaderRowChange: (row: number) => void
+  onFileFy: (fileFy: string) => void
 }): React.JSX.Element {
   const dataRows = Math.max(0, range.endRow - (headerRow ?? range.startRow))
 
@@ -283,6 +287,38 @@ export function RangeStep({
               </button>
             )
           })}
+        </div>
+      </div>
+
+      <div className="border-b border-border px-4 py-3">
+        <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
+          <div className="flex flex-col gap-1.5">
+            <label
+              htmlFor="file-fy"
+              className="text-[0.6875rem] font-semibold uppercase tracking-[0.12em] text-muted-foreground"
+            >
+              Financial year of this file
+            </label>
+            <input
+              id="file-fy"
+              value={fileFy}
+              onChange={(event) => onFileFy(event.target.value.trim())}
+              placeholder="2024-25"
+              inputMode="numeric"
+              maxLength={7}
+              pattern="[0-9]{4}-[0-9]{2}"
+              aria-describedby="file-fy-hint"
+              aria-invalid={fileFy !== '' && !/^\d{4}-\d{2}$/.test(fileFy)}
+              className="h-9 w-32 border border-input bg-background px-2 font-mono text-[0.875rem] outline-none focus:border-primary"
+            />
+          </div>
+          <p
+            id="file-fy-hint"
+            className="max-w-[58ch] text-[0.75rem] leading-snug text-muted-foreground"
+          >
+            Use YYYY-YY. The value is read from the file name and can be corrected. A bill dated
+            in another financial year is set aside for you to move or discard.
+          </p>
         </div>
       </div>
 

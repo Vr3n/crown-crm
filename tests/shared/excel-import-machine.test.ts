@@ -41,6 +41,8 @@ function purchasePlan(): ImportPlan {
     partyResolutions: {},
     companyStateCode: '27',
     roundOffMode: 'INVOICE',
+    fileFy: '',
+    outOfFyChoices: {},
     sourceGroups: readGroupSheet(sampleWorkbook().sheets)
   })
 }
@@ -78,6 +80,62 @@ describe('import state machine', () => {
     expect(state.posting?.bills.every((bill) => bill.status === 'queued')).toBe(true)
     expect(state.posting?.groups).toHaveLength(7)
     expect(state.posting?.groups.every((group) => group.status === 'queued')).toBe(true)
+  })
+
+  it('reads the file year from the file name and clears it on reset', () => {
+    let state = importReducer(createInitialState(), {
+      type: 'FILE_LOADED',
+      file: { ...sampleWorkbook(), fileName: 'synthetic-bills-2024-25.xlsx' }
+    })
+    expect(state.fileFy).toBe('2024-25')
+    expect(state.outOfFyChoices).toEqual({})
+
+    state = importReducer(state, { type: 'SET_PLAN', plan: purchasePlan() })
+    state = importReducer(state, { type: 'SET_FILE_FY', fileFy: '2023-24' })
+    expect(state.fileFy).toBe('2023-24')
+    expect(state.plan).toBeNull()
+
+    state = importReducer(state, { type: 'SET_PLAN', plan: purchasePlan() })
+    state = importReducer(state, {
+      type: 'SET_OUT_OF_FY',
+      key: 'bill:SH1042',
+      resolution: 'shift'
+    })
+    expect(state.outOfFyChoices).toEqual({ 'bill:SH1042': 'shift' })
+    expect(state.plan).toBeNull()
+
+    state = importReducer(state, { type: 'RESET' })
+    expect(state.fileFy).toBe('')
+    expect(state.outOfFyChoices).toEqual({})
+    expect(state.plan).toBeNull()
+  })
+
+  it('clears the out-of-year choices when the file year changes', () => {
+    let state = importReducer(createInitialState(), {
+      type: 'SET_OUT_OF_FY',
+      key: 'bill:SH1042',
+      resolution: 'shift'
+    })
+    expect(state.outOfFyChoices).toEqual({ 'bill:SH1042': 'shift' })
+
+    state = importReducer(state, { type: 'SET_FILE_FY', fileFy: '2023-24' })
+    expect(state.fileFy).toBe('2023-24')
+    expect(state.outOfFyChoices).toEqual({})
+  })
+
+  it('clears the out-of-year choices when another file is loaded', () => {
+    let state = importReducer(createInitialState(), {
+      type: 'FILE_LOADED',
+      file: { ...sampleWorkbook(), fileName: 'synthetic-bills-2024-25.xlsx' }
+    })
+    state = importReducer(state, {
+      type: 'SET_OUT_OF_FY',
+      key: 'bill:SH1042',
+      resolution: 'discard'
+    })
+    state = importReducer(state, { type: 'FILE_LOADED', file: sampleWorkbook() })
+    expect(state.outOfFyChoices).toEqual({})
+    expect(state.fileFy).toBe('')
   })
 
   it('blocks a range with no header and a mapping with a missing field', () => {

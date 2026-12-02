@@ -180,6 +180,9 @@ export interface ImportBill {
   key: string
   billNo: string | null
   date: string | null
+  /** April to March year the date falls in, '' when the date is invalid. */
+  financialYear: string
+  outOfFileFy: boolean
   dueDate: string | null
   partyName: string
   partyGstin: string | null
@@ -199,6 +202,15 @@ export interface ImportBill {
   roundOffMinor: number
   totalMinor: number
   status: 'ready' | 'blocked'
+}
+
+export type OutOfFyResolution = 'shift' | 'discard'
+
+/** One bill whose date belongs to a different financial year than the file's. */
+export interface OutOfFyBill {
+  key: string
+  bill: ImportBill
+  resolution: OutOfFyResolution | null
 }
 
 export interface NewParty {
@@ -221,6 +233,8 @@ export interface ImportStats {
   warnings: number
   readyBills: number
   blockedBills: number
+  outOfFy: number
+  outOfFyResolved: number
   newParties: number
   newItems: number
   newGroups: number
@@ -232,6 +246,7 @@ export interface ImportStats {
 export interface ImportPlan {
   target: ImportTarget
   bills: ImportBill[]
+  outOfFyBills: OutOfFyBill[]
   groups: ImportGroup[]
   issues: RowIssue[]
   newParties: NewParty[]

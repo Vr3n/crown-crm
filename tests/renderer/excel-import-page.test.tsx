@@ -154,6 +154,74 @@ describe('Excel importer page', () => {
     expect(screen.getByRole('button', { name: /import 1 purchase bill/i })).toBeInTheDocument()
   })
 
+  it('sets aside a bill dated outside the file year until it is moved or discarded', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    const file = xlsxFile(
+      [
+        {
+          name: 'Bills',
+          rows: [
+            BILL_HEADER,
+            ['A-1', '05-04-2024', 'Sharma Traders', 'SSD 256GB', 1, 100, 18, ''],
+            ['A-2', '02-04-2025', 'Sharma Traders', 'SSD 256GB', 1, 200, 18, '']
+          ]
+        }
+      ],
+      'synthetic-bills-2024-25.xlsx'
+    )
+
+    await user.upload(screen.getByLabelText('Choose an Excel file'), file)
+    await screen.findByRole('heading', { name: 'Sheet and range' })
+    expect(screen.getByLabelText('Financial year of this file')).toHaveValue('2024-25')
+
+    await user.click(screen.getByRole('button', { name: /map columns/i }))
+    await screen.findByRole('heading', { name: 'Match your columns' })
+    await user.click(screen.getByRole('button', { name: /check rows/i }))
+
+    expect(
+      await screen.findByRole('heading', { name: 'Bills outside 2024-25' })
+    ).toBeInTheDocument()
+    expect(screen.getByText('Sharma Traders · 2025-04-02 · 2025-26')).toBeInTheDocument()
+
+    expect(screen.getByRole('button', { name: 'Move to 2025-26' })).toHaveAttribute(
+      'aria-pressed',
+      'false'
+    )
+    expect(screen.getByRole('button', { name: 'Discard' })).toHaveAttribute(
+      'aria-pressed',
+      'false'
+    )
+    expect(screen.getByRole('button', { name: /import 2 purchase bills/i })).toBeDisabled()
+
+    await user.click(screen.getByRole('button', { name: 'Move to 2025-26' }))
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /import 2 purchase bills/i })).toBeEnabled()
+    )
+    expect(screen.getByRole('button', { name: 'Move to 2025-26' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Discard' }))
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /import 1 purchase bill/i })).toBeEnabled()
+    )
+    expect(screen.getByRole('button', { name: 'Discard' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+    expect(screen.getAllByText('A-2')).toHaveLength(1)
+
+    await user.click(screen.getByRole('button', { name: /import 1 purchase bill/i }))
+    await screen.findByRole('heading', { name: '1 purchase bill posted' }, { timeout: 10_000 })
+    expect(
+      screen.getByText(
+        'Bills dated outside the file year: 0 moved into their own year, 1 discarded.'
+      )
+    ).toBeInTheDocument()
+  })
+
   it('switches sheets and reports a free-text item as a warning, not an error', async () => {
     const user = userEvent.setup()
     renderPage()

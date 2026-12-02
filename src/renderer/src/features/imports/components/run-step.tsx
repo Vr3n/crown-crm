@@ -59,6 +59,8 @@ export function RunStep({
   const total = bills.length
   const noun = state.target === 'PURCHASE' ? 'purchase bill' : 'sales invoice'
   const plural = total === 1 ? noun : `${noun}s`
+  const movedOutsideFy = plan.outOfFyBills.filter((row) => row.resolution === 'shift').length
+  const discardedOutsideFy = plan.outOfFyBills.filter((row) => row.resolution === 'discard').length
 
   if (state.step === 'importing') {
     return (
@@ -145,6 +147,12 @@ export function RunStep({
               ? 'The bills are in your books. Open one to check the posted values.'
               : 'The posted bills stay posted. Fix the cause, then retry only the failed bills.'}
           </p>
+          {plan.outOfFyBills.length > 0 ? (
+            <p className="mt-1 text-[0.8125rem] text-muted-foreground">
+              Bills dated outside the file year: {movedOutsideFy} moved into{' '}
+              {movedOutsideFy === 1 ? 'its' : 'their'} own year, {discardedOutsideFy} discarded.
+            </p>
+          ) : null}
         </div>
         <div className="p-3">
           <ResultSummary
