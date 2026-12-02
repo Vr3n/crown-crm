@@ -17,6 +17,12 @@ mod live;
 #[cfg(debug_assertions)]
 pub use live::*;
 
+/// Main-thread sampling for the same dev-only debugger. Separate from `live`
+/// because a CPU profile is a different record from a span: it is a call tree
+/// of samples, not a boundary crossing.
+#[cfg(debug_assertions)]
+pub mod cpu;
+
 #[cfg(not(debug_assertions))]
 mod off;
 #[cfg(not(debug_assertions))]

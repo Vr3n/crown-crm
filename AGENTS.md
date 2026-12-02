@@ -69,12 +69,17 @@ npm run debug -- trace <traceId>       # call tree with raw input and output
 npm run debug -- sql <traceId>         # the statements a call ran
 npm run debug -- cache <traceId>       # cache events during that trace
 npm run debug -- errors                # failing traces
-npm run debug -- doctor                # where the trace files are
+npm run debug -- cpu                   # recent CPU profiles
+npm run debug -- cpu <file>            # categories, hotspots, heaviest stack
+npm run debug -- doctor                # where the trace and CPU files are
 ```
 
 In the app: `Ctrl+Shift+D`, or the bug icon in the top bar. It opens in its own
 window so you can watch it beside the screen you are reproducing on. Traces are
 `<data dir>\logs\debug-YYYY-MM-DD.jsonl`. Set `CROWN_BOOKS_DEBUG_TRACE=shapes` to
-keep structure and types instead of values in that file. An MCP server
-(`scripts/debug-mcp.mjs`) exposes the same data as tools. See
+keep structure and types instead of values in that file. The **CPU** tab samples
+the app window's main thread, which is the only way to see rendering and layout
+work that crosses no boundary; each Stop writes `<data dir>\logs\cpu`. An MCP
+server (`scripts/debug-mcp.mjs`) exposes the traces and the CPU profiles as tools
+(`cpu_profiles`, `cpu_profile`, `cpu_hotspots`). See
 `docs/30-data-flow-debugger.md`.

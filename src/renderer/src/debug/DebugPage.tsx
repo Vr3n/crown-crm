@@ -35,6 +35,7 @@ import {
 } from './model'
 import { groupColor, heatColor, spanColor, HEAT_BANDS } from './palette'
 import { CodeBlock } from './CodeBlock'
+import { CpuPanel } from './CpuPanel'
 import { PayloadView } from './PayloadView'
 import { diffPayload } from './payload'
 import { TraceGraph } from './TraceGraph'
@@ -60,7 +61,7 @@ import { connectDebugStream } from './subscribe'
  * heat marks what is slow.
  */
 
-type Tab = 'calls' | 'cache'
+type Tab = 'calls' | 'cache' | 'cpu'
 type InspectorTab = 'input' | 'output' | 'stack' | 'sql'
 
 /** Where the last export went, so the header can name the file. */
@@ -1278,10 +1279,12 @@ export default function DebugPage(): React.JSX.Element {
         <span className="h-4 w-px bg-border" />
 
         <h1 className="text-[0.875rem] font-semibold tracking-tight">Data flow</h1>
-        <span className="hidden items-center gap-1.5 text-[0.6875rem] text-muted-foreground sm:flex">
-          <span className={`size-1.5 ${paused ? 'bg-warning' : 'bg-success'}`} />
-          {paused ? 'paused' : 'recording'}
-        </span>
+        {tab !== 'cpu' && (
+          <span className="hidden items-center gap-1.5 text-[0.6875rem] text-muted-foreground sm:flex">
+            <span className={`size-1.5 ${paused ? 'bg-warning' : 'bg-success'}`} />
+            {paused ? 'paused' : 'recording'}
+          </span>
+        )}
 
         <div className="ml-2 flex items-center gap-px bg-border">
           <TabButton active={tab === 'calls'} onClick={() => setTab('calls')}>
@@ -1289,6 +1292,9 @@ export default function DebugPage(): React.JSX.Element {
           </TabButton>
           <TabButton active={tab === 'cache'} onClick={() => setTab('cache')}>
             Cache
+          </TabButton>
+          <TabButton active={tab === 'cpu'} onClick={() => setTab('cpu')}>
+            CPU
           </TabButton>
         </div>
 
@@ -1320,81 +1326,88 @@ export default function DebugPage(): React.JSX.Element {
           </>
         )}
 
-        <div
-          className={`${tab === 'cache' ? 'ml-auto ' : ''}flex items-center gap-2 font-mono text-[0.625rem] tabular-nums text-muted-foreground`}
-        >
-          <span>
-            {groups.length} group{groups.length === 1 ? '' : 's'}
-          </span>
-          <span>·</span>
-          <span>
-            {visibleTraces.length}
-            {threshold === 0 ? '' : `/${traces.length}`} calls
-          </span>
-          <span>·</span>
-          <span>{statements} sql</span>
-          {errors > 0 && (
-            <>
+        {tab !== 'cpu' && (
+          <>
+            <div
+              className={`${tab === 'cache' ? 'ml-auto ' : ''}flex items-center gap-2 font-mono text-[0.625rem] tabular-nums text-muted-foreground`}
+            >
+              <span>
+                {groups.length} group{groups.length === 1 ? '' : 's'}
+              </span>
               <span>·</span>
-              <span className="text-destructive">{errors} failed</span>
-            </>
-          )}
-        </div>
+              <span>
+                {visibleTraces.length}
+                {threshold === 0 ? '' : `/${traces.length}`} calls
+              </span>
+              <span>·</span>
+              <span>{statements} sql</span>
+              {errors > 0 && (
+                <>
+                  <span>·</span>
+                  <span className="text-destructive">{errors} failed</span>
+                </>
+              )}
+            </div>
 
-        <button
-          type="button"
-          disabled={!activeTraceId}
-          onClick={() => void exportTrace()}
-          aria-label="Export this call as a trace file"
-          className="flex h-7 items-center gap-1.5 border border-border px-2 text-[0.6875rem] text-muted-foreground transition-colors enabled:hover:border-rule-strong enabled:hover:text-foreground disabled:opacity-40"
-        >
-          <Download className="size-3.5" strokeWidth={1.75} />
-          Export
-        </button>
-        {exportedFile && (
-          <span
-            title={exportedFile.path}
-            className="max-w-[16rem] truncate text-[0.625rem] text-success"
-          >
-            Saved {exportedFile.name}
-          </span>
+            <button
+              type="button"
+              disabled={!activeTraceId}
+              onClick={() => void exportTrace()}
+              aria-label="Export this call as a trace file"
+              className="flex h-7 items-center gap-1.5 border border-border px-2 text-[0.6875rem] text-muted-foreground transition-colors enabled:hover:border-rule-strong enabled:hover:text-foreground disabled:opacity-40"
+            >
+              <Download className="size-3.5" strokeWidth={1.75} />
+              Export
+            </button>
+            {exportedFile && (
+              <span
+                title={exportedFile.path}
+                className="max-w-[16rem] truncate text-[0.625rem] text-success"
+              >
+                Saved {exportedFile.name}
+              </span>
+            )}
+            {exportError && (
+              <span
+                role="alert"
+                className="max-w-[16rem] truncate text-[0.625rem] text-destructive"
+              >
+                {exportError}
+              </span>
+            )}
+            <button
+              type="button"
+              aria-label={paused ? 'Resume capture' : 'Pause capture'}
+              onClick={() => {
+                const next = !paused
+                setPaused(next)
+                setPausedState(next)
+              }}
+              className="flex size-7 items-center justify-center border border-border text-muted-foreground transition-colors hover:border-rule-strong hover:text-foreground"
+            >
+              {paused ? (
+                <Play className="size-3.5" strokeWidth={1.75} />
+              ) : (
+                <Pause className="size-3.5" strokeWidth={1.75} />
+              )}
+            </button>
+            <button
+              type="button"
+              aria-label="Clear captured spans"
+              onClick={() => {
+                clearDebug()
+                setSelectedTraceId(null)
+                setSelectedSpanId(null)
+                setSelectedCacheId(null)
+                setPinnedTraceId(null)
+                setSelectedDiffKey(null)
+              }}
+              className="flex size-7 items-center justify-center border border-border text-muted-foreground transition-colors hover:border-destructive hover:text-destructive"
+            >
+              <Trash2 className="size-3.5" strokeWidth={1.75} />
+            </button>
+          </>
         )}
-        {exportError && (
-          <span role="alert" className="max-w-[16rem] truncate text-[0.625rem] text-destructive">
-            {exportError}
-          </span>
-        )}
-        <button
-          type="button"
-          aria-label={paused ? 'Resume capture' : 'Pause capture'}
-          onClick={() => {
-            const next = !paused
-            setPaused(next)
-            setPausedState(next)
-          }}
-          className="flex size-7 items-center justify-center border border-border text-muted-foreground transition-colors hover:border-rule-strong hover:text-foreground"
-        >
-          {paused ? (
-            <Play className="size-3.5" strokeWidth={1.75} />
-          ) : (
-            <Pause className="size-3.5" strokeWidth={1.75} />
-          )}
-        </button>
-        <button
-          type="button"
-          aria-label="Clear captured spans"
-          onClick={() => {
-            clearDebug()
-            setSelectedTraceId(null)
-            setSelectedSpanId(null)
-            setSelectedCacheId(null)
-            setPinnedTraceId(null)
-            setSelectedDiffKey(null)
-          }}
-          className="flex size-7 items-center justify-center border border-border text-muted-foreground transition-colors hover:border-destructive hover:text-destructive"
-        >
-          <Trash2 className="size-3.5" strokeWidth={1.75} />
-        </button>
       </header>
 
       {tab === 'calls' ? (
@@ -1601,7 +1614,7 @@ export default function DebugPage(): React.JSX.Element {
             )}
           </div>
         </div>
-      ) : (
+      ) : tab === 'cache' ? (
         <div className="flex min-h-0 flex-1">
           <div className="flex min-w-0 flex-1 flex-col border-r border-border">
             <PaneBar
@@ -1634,6 +1647,8 @@ export default function DebugPage(): React.JSX.Element {
             <CacheInspector event={selectedCache} />
           </div>
         </div>
+      ) : (
+        <CpuPanel />
       )}
     </div>
   )

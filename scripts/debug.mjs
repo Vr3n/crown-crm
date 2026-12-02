@@ -11,6 +11,8 @@
  *   npm run debug -- search "text"       literal search across spans
  *   npm run debug -- errors              failing traces
  *   npm run debug -- doctor              paths and counts
+ *   npm run debug -- cpu                 recent CPU profiles
+ *   npm run debug -- cpu <file>          one profile: categories, hotspots, stack
  *
  * Options:
  *   --dir <path>     trace directory (default: the app's user data logs)
@@ -22,6 +24,8 @@
  *   --limit <n>      rows to print (default 40)
  *   --json           print records as JSON
  *   --payloads       include input and output in the tree
+ *   --from-ms <n>    CPU window start, in ms from the recording start
+ *   --to-ms <n>      CPU window end, in ms from the recording start
  *   --no-color       disable ANSI colour
  */
 
@@ -44,6 +48,13 @@ import {
   traceSpans,
   traceWindow
 } from './lib/debug-core.mjs'
+import {
+  analyzeCpuProfile,
+  formatCpuListItem,
+  formatCpuProfile,
+  readCpuProfile,
+  readCpuProfiles
+} from './lib/cpu-core.mjs'
 
 const argv = process.argv.slice(2)
 const command = argv[0] && !argv[0].startsWith('-') ? argv[0] : 'traces'
@@ -289,6 +300,64 @@ function errors() {
   traces()
 }
 
+function cpu() {
+  const store = readCpuProfiles(dir)
+  if (store.profiles.length === 0) {
+    fail(
+      `No CPU profiles in ${store.dir}\n` +
+        'Open the debugger window (Ctrl+Shift+D), choose CPU, press Start, use the app,\n' +
+        'then press Stop. Each Stop writes one profile.'
+    )
+    return
+  }
+
+  const file = options.positional[0]
+  if (!file) {
+    const limit = Number(options.limit ?? 20)
+    for (const profile of store.profiles.slice(0, limit)) {
+      console.log(formatCpuListItem(profile))
+    }
+    if (store.profiles.length > limit) {
+      console.log(paint(`\n${store.profiles.length - limit} older profiles not shown.`, 'dim'))
+    }
+    return
+  }
+
+  let target = null
+  try {
+    target = readCpuProfile(dir, file)
+  } catch (error) {
+    fail(error instanceof Error ? error.message : String(error))
+    return
+  }
+  if (!target) {
+    fail(`No CPU profile ${file} in ${store.dir}.`)
+    return
+  }
+
+  const analysis = analyzeCpuProfile(target.profile, {
+    fromMs: options.fromMs === undefined ? undefined : Number(options.fromMs),
+    toMs: options.toMs === undefined ? undefined : Number(options.toMs)
+  })
+  if (options.json) {
+    console.log(
+      JSON.stringify(
+        {
+          file: target.file,
+          capturedAt: target.capturedAt,
+          durationMs: target.durationMs,
+          samplingIntervalUs: target.samplingIntervalUs,
+          ...analysis
+        },
+        null,
+        2
+      )
+    )
+    return
+  }
+  console.log(formatCpuProfile(target, analysis, { limit: Number(options.limit ?? 25) }))
+}
+
 function doctor() {
   const data = readStore()
   const spans = data.spans
@@ -308,6 +377,11 @@ function doctor() {
   console.log(
     `payloads      : ${modes.length > 0 ? modes.join(', ') : 'unknown (no header in these files)'}`
   )
+  const cpuProfiles = readCpuProfiles(dir)
+  console.log(`cpu profiles  : ${cpuProfiles.profiles.length} in ${cpuProfiles.dir}`)
+  if (cpuProfiles.profiles[0]) {
+    console.log(`newest cpu    : ${formatCpuListItem(cpuProfiles.profiles[0])}`)
+  }
   const newest = rows[0]
   if (newest) {
     console.log(`newest        : ${formatTrace(newest)}`)
@@ -343,6 +417,9 @@ switch (command) {
   case 'doctor':
     doctor()
     break
+  case 'cpu':
+    cpu()
+    break
   case 'path':
     console.log(dir)
     break
@@ -356,5 +433,7 @@ switch (command) {
     )
     break
   default:
-    fail(`Unknown command: ${command}\nTry: traces, trace, span, sql, cache, search, errors, doctor, path`)
+    fail(
+      `Unknown command: ${command}\nTry: traces, trace, span, sql, cache, search, errors, cpu, doctor, path`
+    )
 }

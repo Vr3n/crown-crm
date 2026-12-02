@@ -43,6 +43,17 @@ import {
   traceWindow
 } from './lib/debug-core.mjs'
 import { parseSince } from './lib/logs-core.mjs'
+import {
+  analyzeCpuProfile,
+  cpuProfileSummary,
+  formatCpuCategories,
+  formatCpuListItem,
+  formatCpuProfile,
+  formatCpuRows,
+  readCpuProfile,
+  readCpuProfiles,
+  resolveCpuDir
+} from './lib/cpu-core.mjs'
 
 const argv = process.argv.slice(2)
 const dirFlag = argv.indexOf('--dir')
@@ -169,6 +180,58 @@ const TOOLS = [
     description:
       'Where traces are read from, how many there are, and whether capture is running. Use when a tool returns nothing.',
     inputSchema: { type: 'object', properties: {} }
+  },
+  {
+    name: 'cpu_profiles',
+    title: 'List CPU profiles',
+    description:
+      'Main-thread CPU profiles recorded from the app window, newest first. A person records one in the debugger window: Ctrl+Shift+D, CPU tab, Start, use the app, Stop. Use this before cpu_profile.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        limit: { type: 'integer', description: 'Rows to return. Default 20.' }
+      }
+    }
+  },
+  {
+    name: 'cpu_profile',
+    title: 'Read one CPU profile',
+    description:
+      'The category split, the functions with the most self time, and the heaviest stack for one recording. Self time is time with the function on top of the stack; total time includes what it called. Native is the browser itself (style, layout, paint), which is real main-thread cost.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        file: {
+          type: 'string',
+          description: 'Profile file from cpu_profiles. Default: the newest.'
+        },
+        limit: { type: 'integer', description: 'Functions to return. Default 25.' },
+        fromMs: {
+          type: 'number',
+          description: 'Start of a window, in milliseconds from the start of the recording.'
+        },
+        toMs: {
+          type: 'number',
+          description: 'End of a window, in milliseconds from the start of the recording.'
+        }
+      }
+    }
+  },
+  {
+    name: 'cpu_hotspots',
+    title: 'CPU hotspots',
+    description:
+      'Functions ranked by self time, optionally inside a time window and one category. Use this to answer "what was the main thread doing during that 400ms block". The window is in milliseconds from the start of the recording.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        file: { type: 'string', description: 'Profile file from cpu_profiles. Default: the newest.' },
+        limit: { type: 'integer', description: 'Rows to return. Default 30.' },
+        category: { type: 'string', enum: ['js', 'native', 'gc', 'other'] },
+        fromMs: { type: 'number' },
+        toMs: { type: 'number' }
+      }
+    }
   }
 ]
 
@@ -340,6 +403,7 @@ function callTool(name, args = {}) {
   if (name === 'debug_doctor') {
     const rows = indexTraces(spans)
     const modes = payloadModes(spans)
+    const cpu = readCpuProfiles(dir)
     const report = {
       dir,
       exists: existsSync(dir),
@@ -350,9 +414,94 @@ function callTool(name, args = {}) {
       cacheEvents: store.cache.length,
       payloadModes: modes,
       newest: rows[0] ? formatTrace(rows[0]) : null,
-      note: 'Trace files are written by debug builds only. A release build has no capture code, so an empty folder is expected outside `npm run dev`. A `shapes` file holds structure and types; values were redacted on write.'
+      cpu: {
+        dir: cpu.dir,
+        files: cpu.profiles.length,
+        skipped: cpu.skipped.length,
+        newest: cpu.profiles[0] ? cpuProfileSummary(cpu.profiles[0]) : null
+      },
+      note: 'Trace files are written by debug builds only. A release build has no capture code, so an empty folder is expected outside `npm run dev`. A `shapes` file holds structure and types; values were redacted on write.',
+      cpuNote:
+        'CPU profiles are written to <logs>/cpu on each Stop in the debugger CPU tab. The newest 12 are kept. They contain function names and script URLs, not business data.'
     }
     return { content: text(report), structuredContent: report }
+  }
+
+  if (name === 'cpu_profiles') {
+    const store = readCpuProfiles(dir)
+    if (store.profiles.length === 0) {
+      return empty(
+        `No CPU profiles in ${store.dir}.\n` +
+          'Open the debugger window (Ctrl+Shift+D), choose the CPU tab, press Start, use the app window, then press Stop. Each Stop writes one profile.'
+      )
+    }
+    const selected = store.profiles.slice(0, Number(args.limit ?? 20))
+    return {
+      content: text(selected.map(formatCpuListItem).join('\n')),
+      structuredContent: {
+        dir: store.dir,
+        profiles: selected.map(cpuProfileSummary),
+        total: store.profiles.length,
+        skipped: store.skipped
+      }
+    }
+  }
+
+  if (name === 'cpu_profile' || name === 'cpu_hotspots') {
+    let target = null
+    try {
+      target = readCpuProfile(dir, args.file)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      return empty(`${message}\nUse cpu_profiles to list what exists.`)
+    }
+    if (!target) {
+      return empty(
+        `No CPU profiles in ${resolveCpuDir(dir)}. Record one from the debugger's CPU tab first.`
+      )
+    }
+    const analysis = analyzeCpuProfile(target.profile, {
+      fromMs: args.fromMs,
+      toMs: args.toMs
+    })
+    if (analysis.durationMs <= 0) {
+      return empty(
+        `That window has no samples. ${target.file} covers ${formatMs(
+          target.durationMs
+        )}; give fromMs/toMs inside it.`
+      )
+    }
+
+    const limit = Number(args.limit ?? (name === 'cpu_profile' ? 25 : 30))
+    if (name === 'cpu_hotspots') {
+      const rows = args.category
+        ? analysis.rows.filter((row) => row.category === args.category)
+        : analysis.rows
+      const selected = rows.slice(0, limit)
+      const header = [
+        `${target.file} · ${formatMs(analysis.durationMs)} · ${analysis.sampleCount.toLocaleString()} samples`,
+        formatCpuCategories(analysis)
+      ].join('\n')
+      return {
+        content: text([header, '', formatCpuRows(selected, analysis)].join('\n')),
+        structuredContent: {
+          file: target.file,
+          capturedAt: target.capturedAt,
+          ...analysis,
+          rows: selected
+        }
+      }
+    }
+
+    return {
+      content: text(formatCpuProfile(target, analysis, { limit })),
+      structuredContent: {
+        file: target.file,
+        capturedAt: target.capturedAt,
+        ...analysis,
+        rows: analysis.rows.slice(0, limit)
+      }
+    }
   }
 
   throw new Error(`Unknown tool: ${name}`)
@@ -380,7 +529,7 @@ function handle(message) {
       capabilities: { tools: { listChanged: false } },
       serverInfo: SERVER_INFO,
       instructions:
-        'Read-only access to Crown Books data-flow traces. Start with debug_traces, then debug_trace for the call tree, then debug_sql or debug_span for detail. debug_cache places TanStack cache events by time window, so say "during", never "because of".'
+        'Read-only access to Crown Books data-flow traces and CPU profiles. Start with debug_traces, then debug_trace for the call tree, then debug_sql or debug_span for detail. debug_cache places TanStack cache events by time window, so say "during", never "because of". For main-thread work that crossed no boundary, use cpu_profiles, then cpu_profile or cpu_hotspots; self time is the function\'s own cost, native is the browser (style, layout, paint).'
     })
     return
   }
@@ -429,3 +578,4 @@ process.stdin.on('data', (chunk) => {
 })
 
 process.stderr.write(`crown-debug: reading traces from ${dir}\n`)
+process.stderr.write(`crown-debug: reading CPU profiles from ${resolveCpuDir(dir)}\n`)

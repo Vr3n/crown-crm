@@ -29,6 +29,14 @@ printpdf = "0.7"
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 
+# The CPU profiler drives WebView2's DevTools protocol directly, which is the
+# only way to sample the running app window's main thread. Both crates are
+# already in the tree through Tauri; pinning the exact minor keeps the
+# `PlatformWebview::controller()` type identical to Tauri's own.
+[target.'cfg(windows)'.dependencies]
+webview2-com = "=0.39.1"
+windows-core = "0.62"
+
 [profile.release]
 codegen-units = 1
 lto = true

@@ -929,3 +929,130 @@ describe('debugger page', () => {
     expect(screen.queryByText(/^Saved /)).not.toBeInTheDocument()
   })
 })
+
+describe('CPU profiler', () => {
+  const CPU_PROFILE = {
+    nodes: [
+      {
+        id: 1,
+        callFrame: {
+          functionName: '(root)',
+          url: '',
+          lineNumber: -1,
+          columnNumber: -1,
+          scriptId: '0'
+        },
+        children: [2]
+      },
+      {
+        id: 2,
+        callFrame: {
+          functionName: 'renderTable',
+          url: 'http://localhost:5173/src/renderer/src/Table.tsx',
+          lineNumber: 10,
+          columnNumber: 2,
+          scriptId: '1'
+        },
+        children: []
+      }
+    ],
+    startTime: 0,
+    endTime: 10_000,
+    samples: [2, 2, 2],
+    timeDeltas: [1000, 1000, 1000]
+  }
+
+  beforeEach(() => {
+    clearDebug()
+    setPaused(false)
+    vi.mocked(invoke).mockClear()
+    vi.mocked(invoke).mockImplementation((command) => {
+      if (command === 'debug_recent') return Promise.resolve({ spans: [], cache: [] })
+      if (command === 'debug_cpu_status') {
+        return Promise.resolve({ recording: false, startedAt: null, samplingIntervalUs: 1000 })
+      }
+      if (command === 'debug_cpu_start') {
+        return Promise.resolve({ recording: true, startedAt: Date.now(), samplingIntervalUs: 1000 })
+      }
+      if (command === 'debug_cpu_stop') {
+        return Promise.resolve({
+          profile: CPU_PROFILE,
+          startedAt: Date.now() - 3,
+          durationMs: 3,
+          samplingIntervalUs: 1000
+        })
+      }
+      return Promise.resolve(undefined)
+    })
+  })
+
+  it('records the app window and names the function that cost the most', async () => {
+    const user = userEvent.setup()
+    renderPage()
+
+    await user.click(screen.getByRole('button', { name: 'CPU' }))
+
+    expect(await screen.findByText('Sample the main thread')).toBeInTheDocument()
+    // The trace controls belong to the Calls tab and must not linger.
+    expect(screen.queryByPlaceholderText('Filter by screen or channel')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Start' }))
+
+    expect(await screen.findByText('Recording the app window')).toBeInTheDocument()
+    expect(invoke).toHaveBeenCalledWith('debug_cpu_start', { samplingIntervalUs: 1000 })
+
+    await user.click(screen.getByRole('button', { name: 'Stop' }))
+
+    expect(await screen.findByText('Flame chart')).toBeInTheDocument()
+    expect(invoke).toHaveBeenCalledWith('debug_cpu_stop')
+    const table = screen.getByRole('grid', { name: 'Functions by cost' })
+    expect(within(table).getByText('renderTable')).toBeInTheDocument()
+    expect(screen.getByText('By function')).toBeInTheDocument()
+    expect(screen.getByText(/Most self time:/)).toBeInTheDocument()
+  })
+
+  it('keeps the recording when stopping fails, so the run is not lost', async () => {
+    const user = userEvent.setup()
+    vi.mocked(invoke).mockImplementation((command) => {
+      if (command === 'debug_recent') return Promise.resolve({ spans: [], cache: [] })
+      if (command === 'debug_cpu_status') {
+        return Promise.resolve({ recording: false, startedAt: null, samplingIntervalUs: 1000 })
+      }
+      if (command === 'debug_cpu_start') {
+        return Promise.resolve({ recording: true, startedAt: Date.now(), samplingIntervalUs: 1000 })
+      }
+      if (command === 'debug_cpu_stop') return Promise.reject(new Error('profiler is busy'))
+      return Promise.resolve(undefined)
+    })
+    renderPage()
+
+    await user.click(screen.getByRole('button', { name: 'CPU' }))
+    await user.click(await screen.findByRole('button', { name: 'Start' }))
+    await screen.findByText('Recording the app window')
+    await user.click(screen.getByRole('button', { name: 'Stop' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('profiler is busy')
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument()
+  })
+
+  it('adopts a recording that started before the window opened', async () => {
+    const user = userEvent.setup()
+    vi.mocked(invoke).mockImplementation((command) => {
+      if (command === 'debug_recent') return Promise.resolve({ spans: [], cache: [] })
+      if (command === 'debug_cpu_status') {
+        return Promise.resolve({
+          recording: true,
+          startedAt: Date.now() - 2000,
+          samplingIntervalUs: 1000
+        })
+      }
+      return Promise.resolve(undefined)
+    })
+    renderPage()
+
+    await user.click(screen.getByRole('button', { name: 'CPU' }))
+
+    expect(await screen.findByText('Recording the app window')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument()
+  })
+})

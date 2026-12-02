@@ -187,6 +187,10 @@ release build, before any payload is copied or measured.
 A release build therefore writes nothing, emits nothing, and has no debugger
 window. `npm run debug -- doctor` prints an empty folder and says why.
 
+The CPU profiler follows the same gate: `debug/cpu.rs` is declared under
+`cfg(debug_assertions)`, so a release binary has no recorder, no protocol call
+and no `debug_cpu_*` commands.
+
 ## 6. The view
 
 `Ctrl+Shift+D`, or the bug icon in the top bar. Closing the window destroys it;
@@ -367,7 +371,104 @@ npm run debug -- trace 7e0c7e14-b760-455d-b56f-1cd077f6774f --dir C:\Users\me\De
   shapes. A machine that keeps values off disk must not hand them out through a
   button. The header line says which mode the file holds.
 
-## 7. For agents
+## 7. CPU profiler
+
+### Why the spans are not enough
+
+The debugger records what crosses a boundary: a renderer call, the Rust command,
+each statement. A 405ms block on the Company page has none of those inside it —
+its only request finishes in 98ms. The rest is React rendering, layout, paint and
+plain JavaScript. No amount of span capture will show it, because nothing
+crossed anything.
+
+The **CPU** tab samples the app window's JavaScript stack instead.
+
+### How it captures
+
+WebView2 exposes Chrome's DevTools protocol in-process, so the backend drives it
+through `ICoreWebView2::CallDevToolsProtocolMethod`. No remote debugging port is
+needed, and it works in an ordinary `tauri dev` session. The only domain used is
+`Profiler`:
+
+| Call | Why |
+|---|---|
+| `Profiler.enable` | make the domain available |
+| `Profiler.setSamplingInterval` | 1ms by default, clamped to 0.1–10ms |
+| `Profiler.start` | begin sampling |
+| `Profiler.stop` | return the raw `Profiler.Profile` |
+
+The command runs the blocking protocol call on a blocking thread. `with_webview`
+waits for the main thread and the DevTools callback is delivered there, so
+waiting on the main thread would deadlock.
+
+Recording is manual on purpose. Start, reproduce the slow screen in the app
+window, Stop. Recording continuously would mostly capture idle time and change
+the thing it measures. The profile's own clock (`startTime` to `endTime`) is
+used for the duration, not the wall clock that includes the stop round trip.
+
+### What the window shows
+
+- A category split: JavaScript, native (style/layout/paint), GC, idle.
+- A flame chart: width is time, depth is the stack. Contiguous samples of the
+  same function merge into one rectangle; a gap means the stack really did get
+  shallower. Idle is hidden by default and can be turned back on.
+- A self-time table: every function ranked by time with it on top of the stack,
+  with total time beside it. Clicking a row highlights that function across the
+  chart. The table is the accessible equivalent of the chart.
+- A header line naming the function with the most self time, which is usually
+  the answer before reading anything else.
+
+The analysis in `src/renderer/src/debug/cpu.ts` is pure: one pass over the
+samples builds the flame rectangles, the self-time rows and the category totals.
+The view caps what it paints at 4,000 frames and 80 table rows, and says so
+instead of silently truncating.
+
+### Where profiles go
+
+Every Stop writes one file to `<data dir>/logs/cpu/` and keeps the newest 12.
+The name is `cpu-YYYY-MM-DDTHH-MM-SS-mmm.json` and the body is:
+
+```json
+{
+  "kind": "cpu-profile",
+  "capturedAt": 1764,
+  "durationMs": 405.2,
+  "samplingIntervalUs": 1000,
+  "profile": { "nodes": [], "samples": [] }
+}
+```
+
+The raw `profile` is untouched, so the file also opens in Chrome DevTools. A
+manual **Export** writes a copy wherever the person chooses. A failed write is
+logged and does not lose the profile that is already on screen.
+
+### For agents
+
+The MCP server reads the same files:
+
+| Tool | Answers |
+|---|---|
+| `cpu_profiles` | Which recordings exist, with their length and sample count. |
+| `cpu_profile` | One profile: category split, top self time, heaviest stack. Optional `fromMs`/`toMs`. |
+| `cpu_hotspots` | Functions ranked by self time, optionally in a window and one category. |
+
+`cpu_hotspots` is the tool for "what was the main thread doing during that
+400ms block": pass the window in milliseconds from the start of the recording.
+The window clips each sample, so the percentages are of the window, not the whole
+recording.
+
+From the terminal:
+
+```bash
+npm run debug -- cpu                       # recent profiles
+npm run debug -- cpu <file>                # categories, hotspots, stack
+npm run debug -- cpu <file> --from-ms 120 --to-ms 520
+```
+
+`npm run debug -- doctor` lists the CPU directory and the newest profile beside
+the trace counts.
+
+## 8. For agents
 
 ### MCP server
 
@@ -398,6 +499,8 @@ the same trace files. Register it with a client:
 | `debug_doctor` | Where traces come from, whether any exist, and which payload mode wrote them. |
 
 Every tool is read-only. The server never writes to the app's data directory.
+The CPU tools (`cpu_profiles`, `cpu_profile`, `cpu_hotspots`) are described in
+section 7; they read `<logs>/cpu` and never write either.
 
 ### CLI
 
@@ -409,6 +512,8 @@ npm run debug -- sql <traceId>        # statements and timings
 npm run debug -- cache <traceId>      # cache events during that trace
 npm run debug -- search "account_groups"
 npm run debug -- errors
+npm run debug -- cpu                  # recent CPU profiles
+npm run debug -- cpu <file>           # categories, hotspots, heaviest stack
 npm run debug -- doctor
 ```
 
@@ -420,12 +525,13 @@ A trace exported from the window (see section 6) is written as
 `npm run debug -- trace <traceId> --dir <folder>`. The MCP server reads the same
 file the same way.
 
-## 8. Files
+## 9. Files
 
 | File | Role |
 |---|---|
 | `src-tauri/src/debug/mod.rs` | Chooses `live` or `off` by build profile. |
 | `src-tauri/src/debug/live.rs` | Span stack, ring buffer, JSONL writer, event emitter, SQL hook, trace export. |
+| `src-tauri/src/debug/cpu.rs` | Main-thread sampling over WebView2's DevTools protocol, the recording state machine, and the profile write. |
 | `src-tauri/src/debug/off.rs` | No-op surface for release builds. |
 | `src/renderer/debug.html` | Entry for the debugger window. A build input only when `CROWN_DEBUGGER=1`. |
 | `src/renderer/src/debug/debug-main.tsx` | Mounts the debugger alone. |
@@ -446,15 +552,19 @@ file the same way.
 | `src/renderer/src/debug/use-stored-size.ts` | Pane size that survives a reload. |
 | `src/renderer/src/debug/store.ts` | Bounded live buffer, de-duplicated, `useSyncExternalStore`. |
 | `src/renderer/src/debug/DebugPage.tsx` | The view. |
+| `src/renderer/src/debug/cpu.ts` | Pure CPU profile analysis: flame frames, self time, categories. |
+| `src/renderer/src/debug/CpuPanel.tsx` | The CPU tab: Start/Stop, flame chart, self-time table. |
 | `scripts/lib/debug-core.mjs` | Pure parser and projections shared by the CLI and MCP. |
+| `scripts/lib/cpu-core.mjs` | Reads CPU profile files and produces the MCP/CLI report. |
 | `scripts/debug.mjs` | Terminal reader. |
 | `scripts/debug-mcp.mjs` | MCP stdio server. |
 
-Trace files: `<data dir>\logs\debug-YYYY-MM-DD.jsonl`, three days retained. A
-debug build uses `%APPDATA%\Crown Books Dev`, an installed release
+Trace files: `<data dir>\logs\debug-YYYY-MM-DD.jsonl`, three days retained. CPU
+profiles: `<data dir>\logs\cpu\cpu-YYYY-MM-DDTHH-MM-SS-mmm.json`, newest 12
+retained. A debug build uses `%APPDATA%\Crown Books Dev`, an installed release
 `%APPDATA%\Crown Books`, so the two never mix.
 
-## 9. Tests
+## 10. Tests
 
 - `src-tauri/src/debug/live.rs` - a statement inside a span is written as its
   child, with expanded parameters; a statement outside a span is not written;
@@ -466,18 +576,30 @@ debug build uses `%APPDATA%\Crown Books Dev`, an installed release
   shapes mode.
 - `src-tauri/src/lib.rs` - the debug window loads the bundled page in a packaged
   build even when `devUrl` is present, which is the reported bug as a test.
+- `src-tauri/src/debug/cpu.rs` - the protocol order, a second start refused, a
+  failed start releasing the claim, a failed stop keeping the recording, interval
+  clamping, the profile's own duration, and the file write plus the
+  newest-twelve prune.
+- `tests/renderer/cpu-profile.test.ts` - category classification, flame merging
+  with a real gap when the stack gets shallower, self-time aggregation across
+  call sites, a sample-less profile, and a malformed parent cycle.
 - `tests/renderer/debug-page.test.tsx` - the model groups and nests spans, and
   the rendered page lists a trace, opens its tree, shows the payload table and
   raw JSON, drills into a statement, shows a JS stack, filters, pauses, nests a
   query above the call through a real `QueryClient`, diffs two pinned traces,
   filters the Cache tab, exports the selected call and names the file, and stays
-  silent when the save dialog is cancelled.
+  silent when the save dialog is cancelled. The CPU tab records, adopts a
+  recording that started before the window opened, and keeps the recording when
+  Stop fails.
 - `tests/shared/debug-core.test.ts` - the CLI parser and projections, including a
   span whose parent is missing (kept as a root, never dropped), the header and
   per-line payload mode, cache lines staying out of the span list, and the cache
   window with its tail.
+- `tests/shared/cpu-core.test.ts` - the MCP/CLI profile store and analysis over
+  real file bodies, including newest-first ordering, a damaged file being
+  skipped, a time window, the heaviest stack and the formatted report.
 
-## 10. Limits and follow-ups
+## 11. Limits and follow-ups
 
 - **`tauri dev`, and a packaged debug build with one flag.** The window loads
   `debug.html` from the Vite server in dev. A packaged debug build
@@ -521,3 +643,19 @@ debug build uses `%APPDATA%\Crown Books Dev`, an installed release
   per query key per second, at most 2,000 keys and 2,000 lines per run, with no
   payload. That is roughly 600 KB in the worst case. Mutations only would lose
   the invalidations, which are exactly the stale-list signal.
+- **CPU profiling is Windows/WebView2 only.** It uses
+  `ICoreWebView2::CallDevToolsProtocolMethod`; the non-Windows path returns an
+  error. The app targets Windows, so this is a portability note rather than a
+  current gap.
+- **A CPU profile attributes time to functions, not screens.** The recording has
+  no route field. Correlate its `capturedAt` with the trace groups, or record
+  only the slow screen; `cpu_hotspots --from-ms/--to-ms` is how a long capture is
+  narrowed. Native frames are the browser's style, layout and paint, not
+  profiler overhead.
+- **Sampling is manual and has a cost.** 1ms is the default and is clamped to
+  0.1–10ms. A long recording captures idle time and enough samples to make the
+  analysis itself noticeable; stop when the screen settles. The recording button
+  is deliberately not a toggle that survives a reload.
+- **Profiles are large and raw.** A ten-second recording can be several MB. The
+  store keeps the newest 12 and does not compress; Export is for keeping one
+  longer.

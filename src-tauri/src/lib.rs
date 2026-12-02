@@ -269,6 +269,127 @@ async fn open_debug_window(app: tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// Starts sampling the app window's main thread.
+///
+/// The command is async and does the protocol call on a blocking thread on
+/// purpose: `with_webview` waits for the main thread, and the DevTools callback
+/// is delivered there. Blocking the main thread while waiting for it would
+/// deadlock.
+#[cfg(debug_assertions)]
+#[tauri::command]
+async fn debug_cpu_start(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, debug::cpu::CpuRecorder>,
+    sampling_interval_us: Option<u32>,
+) -> Result<debug::cpu::CpuStatus, String> {
+    let recorder = state.inner().clone();
+    let interval = sampling_interval_us.unwrap_or(debug::cpu::DEFAULT_INTERVAL_US);
+    tauri::async_runtime::spawn_blocking(move || {
+        let cdp = debug::cpu::WebViewCdp::new(&app);
+        debug::cpu::start_with(&recorder, &cdp, interval)
+    })
+    .await
+    .map_err(|err| format!("CPU profiler task failed: {err}"))?
+}
+
+/// Stops sampling and returns the raw `Profiler.Profile` plus its real length.
+#[cfg(debug_assertions)]
+#[tauri::command]
+async fn debug_cpu_stop(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, debug::cpu::CpuRecorder>,
+) -> Result<debug::cpu::CpuRecording, String> {
+    let recorder = state.inner().clone();
+    let worker = recorder.clone();
+    let mut recording = tauri::async_runtime::spawn_blocking(move || {
+        let cdp = debug::cpu::WebViewCdp::new(&app);
+        debug::cpu::stop_with(&worker, &cdp)
+    })
+    .await
+    .map_err(|err| format!("CPU profiler task failed: {err}"))??;
+
+    // The profile is still usable when the write fails; the window just cannot
+    // tell the agent tools where it is. Log and carry on.
+    match recorder.persist(&recording) {
+        Ok(path) => {
+            recording.saved_to = Some(path.display().to_string());
+            logging::info(
+                "debug",
+                "cpu.saved",
+                None,
+                json!({ "file": path.display().to_string() }),
+            );
+        }
+        Err(err) => {
+            logging::warn("debug", "cpu.save.fail", None, json!({ "message": err }));
+        }
+    }
+    Ok(recording)
+}
+
+/// What the CPU pane shows when it opens, so a window opened mid-recording
+/// reflects that instead of offering a second Start.
+#[cfg(debug_assertions)]
+#[tauri::command]
+fn debug_cpu_status(state: tauri::State<'_, debug::cpu::CpuRecorder>) -> debug::cpu::CpuStatus {
+    state.status()
+}
+
+/// Writes the last profile where the person picks, as JSON with a small header.
+/// The raw profile is kept so it can also be opened in Chrome DevTools.
+#[cfg(debug_assertions)]
+#[tauri::command]
+async fn debug_export_profile(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, debug::cpu::CpuRecorder>,
+) -> Result<Option<String>, String> {
+    use chrono::TimeZone;
+    use tauri_plugin_dialog::DialogExt;
+
+    let Some(recording) = state.last() else {
+        return Err("No CPU profile has been captured yet.".into());
+    };
+    let captured = chrono::Local
+        .timestamp_millis_opt(recording.started_at)
+        .single()
+        .unwrap_or_else(chrono::Local::now);
+    let file_name = format!("cpu-{}.json", captured.format("%Y-%m-%d"));
+
+    let Some(picked) = app
+        .dialog()
+        .file()
+        .set_title(format!(
+            "Export CPU profile · {}",
+            captured.format("%Y-%m-%d %H:%M:%S")
+        ))
+        .set_file_name(file_name)
+        .add_filter("CPU profile", &["json"])
+        .blocking_save_file()
+    else {
+        return Ok(None);
+    };
+    let path = picked
+        .into_path()
+        .map_err(|err| format!("Could not use that file name: {err}"))?;
+    let body = json!({
+        "kind": "cpu-profile",
+        "capturedAt": recording.started_at,
+        "durationMs": recording.duration_ms,
+        "samplingIntervalUs": recording.sampling_interval_us,
+        "profile": recording.profile,
+    });
+    let text = serde_json::to_string(&body)
+        .map_err(|err| format!("Could not encode the profile: {err}"))?;
+    std::fs::write(&path, text).map_err(|err| format!("Could not write the profile: {err}"))?;
+    logging::info(
+        "debug",
+        "cpu.export",
+        None,
+        json!({ "file": path.display().to_string() }),
+    );
+    Ok(Some(path.display().to_string()))
+}
+
 /// Which page the debugger window loads.
 ///
 /// `devUrl` stays in the config that a packaged build embeds, so its presence
@@ -279,6 +400,7 @@ async fn open_debug_window(app: tauri::AppHandle) -> Result<(), String> {
 fn debug_window_url(dev_url: Option<&tauri::Url>, served_by_dev_server: bool) -> tauri::WebviewUrl {
     match dev_url {
         Some(base) if served_by_dev_server => {
+
             tauri::WebviewUrl::External(base.join("debug.html").unwrap_or_else(|_| base.clone()))
         }
         _ => tauri::WebviewUrl::App("debug.html".into()),
@@ -379,9 +501,12 @@ pub fn run() {
     );
 
     let logs_dir = paths.logs.clone();
+    // Declared for the debug-only recorder below; a release build never reads it.
+    #[cfg(debug_assertions)]
+    let cpu_dir = paths.logs.join("cpu");
     let app_state = state::AppState::new(conn, session, paths);
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -390,7 +515,14 @@ pub fn run() {
         .setup(move |app| {
             debug::init(&logs_dir, app.handle().clone());
             Ok(())
-        })
+        });
+
+    // Only a debug build has the commands that use the recorder, so only a
+    // debug build manages it.
+    #[cfg(debug_assertions)]
+    let builder = builder.manage(debug::cpu::CpuRecorder::new(cpu_dir));
+
+    builder
         .invoke_handler(invoke_handler())
         .run(tauri::generate_context!())
         .expect("error while running Crown Books");
@@ -407,6 +539,10 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + 
         debug_cache,
         debug_recent,
         debug_export_trace,
+        debug_cpu_start,
+        debug_cpu_stop,
+        debug_cpu_status,
+        debug_export_profile,
         open_debug_window
     ]
 }
