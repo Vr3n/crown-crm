@@ -68,10 +68,10 @@ describe('deriveNumberingFromReferences', () => {
     ).toBe('86/2026-27')
   })
 
-  it('never reuses a number the books already passed', () => {
+  it('never reuses a number the books already passed in the same series', () => {
     const result = deriveNumberingFromReferences(
       ['SYN/2026-27/0001', 'SYN/2026-27/0002'],
-      { ...BASE, lastUsed: 6100 }
+      { ...BASE, series: 'SYN', lastUsed: 6100 }
     )
 
     expect(result.setting.startNumber).toBe(6101)
@@ -84,6 +84,25 @@ describe('deriveNumberingFromReferences', () => {
         FY
       )
     ).toBe('SYN/2026-27/6101')
+  })
+
+  it('does not carry the old last number into a different series', () => {
+    const result = deriveNumberingFromReferences(
+      ['SYN/2026-27/0001', 'SYN/2026-27/0002'],
+      { ...BASE, lastUsed: 6100 }
+    )
+
+    expect(result.setting.series).toBe('SYN')
+    expect(result.setting.startNumber).toBe(3)
+    expect(
+      formatVoucherNumber(
+        result.setting.prefix,
+        result.setting.startNumber,
+        result.setting.padding,
+        result.setting.suffix,
+        FY
+      )
+    ).toBe('SYN/2026-27/0003')
   })
 
   it('keeps the base setting when the references carry no number', () => {

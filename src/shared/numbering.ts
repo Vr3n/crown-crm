@@ -290,9 +290,14 @@ export function deriveNumberingFromReferences(
   const series = SERIES_RE.test(candidateSeries) ? candidateSeries : baseSetting.series
   const padding = Math.min(8, Math.max(1, ...sequenceTokens.map((token) => token.length)))
   const maxValue = Math.max(...values)
+  // Sequences are keyed by series in voucher_sequences. A last value from INV
+  // says nothing about a new SYN series, so only apply it when the series is
+  // unchanged.
+  const sameSeries = series === baseSetting.series
+  const floor = sameSeries ? (base.lastUsed ?? 0) : 0
   const startNumber = Math.min(
     99_999_999,
-    Math.max(maxValue + 1, (base.lastUsed ?? 0) + 1, base.startNumber)
+    Math.max(maxValue + 1, floor + 1, base.startNumber)
   )
   const resetPeriod =
     /\{(FY|YYYY)\}/.test(prefix) || /\{(FY|YYYY)\}/.test(suffix)
