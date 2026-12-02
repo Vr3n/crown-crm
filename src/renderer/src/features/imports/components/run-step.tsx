@@ -35,7 +35,8 @@ export function RunStep({
   reusedGroups,
   onRetry,
   onReset,
-  onViewList
+  onViewList,
+  onContinue
 }: {
   state: ImportState
   plan: ImportPlan
@@ -47,6 +48,7 @@ export function RunStep({
   onRetry: () => void
   onReset: () => void
   onViewList: () => void
+  onContinue?: () => void
 }): React.JSX.Element {
   const [confirmReset, setConfirmReset] = useState(false)
   const posting = state.posting
@@ -214,8 +216,18 @@ export function RunStep({
       ) : null}
 
       <div className="flex flex-wrap items-center gap-2 border border-border bg-card px-4 py-3">
+        {onContinue ? (
+          <Button type="button" size="sm" onClick={onContinue}>
+            Continue setup
+          </Button>
+        ) : null}
         {linkVouchers ? (
-          <Button type="button" size="sm" onClick={onViewList}>
+          <Button
+            type="button"
+            variant={onContinue ? 'outline' : 'default'}
+            size="sm"
+            onClick={onViewList}
+          >
             View {state.target === 'PURCHASE' ? 'purchases' : 'sales'}
           </Button>
         ) : null}

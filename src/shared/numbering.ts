@@ -94,6 +94,24 @@ export function unknownNumberTokens(template: string): string[] {
 
 export type NumberResetPeriod = 'YEARLY' | 'MONTHLY' | 'NEVER'
 
+export interface NumberingDerivationBase {
+  series: string
+  prefix: string
+  suffix: string
+  padding: number
+  startNumber: number
+  resetPeriod: NumberResetPeriod
+  manualOverride: boolean
+  lastUsed?: number
+}
+
+export interface NumberingDerivation {
+  setting: Omit<NumberingDerivationBase, 'lastUsed'>
+  references: number
+  matchedPattern: string | null
+  reason?: string
+}
+
 /**
  * The bucket a counter belongs to. Monthly reset gives every YYYY-MM its own
  * sequence, yearly uses the financial year, and never uses one continuous run.
@@ -153,4 +171,153 @@ export function validateNumberingSetting(input: NumberingSettingInput): string |
     return `The number is ${length} characters. GST allows ${MAX_VOUCHER_NUMBER_LENGTH}. Shorten the prefix or width`
   }
   return undefined
+}
+
+const FY_IN_REFERENCE_RE = /\b(\d{4})-(\d{2})\b/g
+const YEAR_IN_REFERENCE_RE = /\b\d{4}\b/g
+const UNSAFE_AFFIX_RE = /[^A-Za-z0-9/\-{}]/g
+const DIGIT_TOKEN_RE = /^\d+$/
+
+function settingOf(
+  base: NumberingDerivationBase,
+  startNumber: number
+): Omit<NumberingDerivationBase, 'lastUsed'> {
+  return {
+    series: base.series.trim().toUpperCase(),
+    prefix: base.prefix,
+    suffix: base.suffix,
+    padding: base.padding,
+    startNumber,
+    resetPeriod: base.resetPeriod,
+    manualOverride: base.manualOverride
+  }
+}
+
+/** Turns a printed reference into a reusable template: `SYN/2016-17/0001` -> `SYN/{FY}/`. */
+function normalizeAffix(text: string): string {
+  return text
+    .replace(FY_IN_REFERENCE_RE, '{FY}')
+    .replace(YEAR_IN_REFERENCE_RE, '{YYYY}')
+    .replace(UNSAFE_AFFIX_RE, '')
+}
+
+function tokenizeReference(reference: string): string[] {
+  return reference.match(/\d+|[^\d]+/g) ?? []
+}
+
+/**
+ * Reads the invoice numbers a user already uses and proposes the numbering
+ * setting for the sales series.
+ *
+ * The result is always a valid setting: when the references produce a template
+ * the form rejects, the base is returned with its start maxed and the reason.
+ */
+export function deriveNumberingFromReferences(
+  references: string[],
+  base: NumberingDerivationBase
+): NumberingDerivation {
+  const baseSetting = settingOf(base, base.startNumber)
+  const cleaned = [
+    ...new Set(
+      references.map((reference) => reference.trim().toUpperCase()).filter((reference) => reference)
+    )
+  ]
+  if (cleaned.length === 0) {
+    return {
+      setting: baseSetting,
+      references: 0,
+      matchedPattern: null,
+      reason: 'No invoice numbers were imported'
+    }
+  }
+
+  const groups = new Map<string, { pattern: string; references: string[]; tokens: string[][] }>()
+  for (const reference of cleaned) {
+    const tokens = tokenizeReference(reference)
+    const pattern = tokens.map((token) => (DIGIT_TOKEN_RE.test(token) ? '#' : token)).join('')
+    const group = groups.get(pattern)
+    if (group) {
+      group.references.push(reference)
+      group.tokens.push(tokens)
+    } else {
+      groups.set(pattern, { pattern, references: [reference], tokens: [tokens] })
+    }
+  }
+
+  let chosen = [...groups.values()][0]
+  for (const group of groups.values()) {
+    if (group.references.length > chosen.references.length) {
+      chosen = group
+    } else if (group.references.length === chosen.references.length) {
+      const groupLength = group.references.reduce((sum, reference) => sum + reference.length, 0)
+      const chosenLength = chosen.references.reduce((sum, reference) => sum + reference.length, 0)
+      if (groupLength > chosenLength) chosen = group
+    }
+  }
+
+  const digitPositions = chosen.tokens[0]
+    .map((token, index) => (DIGIT_TOKEN_RE.test(token) ? index : -1))
+    .filter((index) => index >= 0)
+  if (digitPositions.length === 0) {
+    return {
+      setting: baseSetting,
+      references: cleaned.length,
+      matchedPattern: chosen.pattern,
+      reason: 'No number found in the invoice references'
+    }
+  }
+
+  let sequenceIndex = digitPositions[0]
+  let mostDistinct = -1
+  for (const index of digitPositions) {
+    const distinct = new Set(chosen.tokens.map((tokens) => Number(tokens[index]))).size
+    if (distinct >= mostDistinct) {
+      mostDistinct = distinct
+      sequenceIndex = index
+    }
+  }
+
+  const firstTokens = chosen.tokens[0]
+  const prefix = normalizeAffix(firstTokens.slice(0, sequenceIndex).join(''))
+  const suffix = normalizeAffix(firstTokens.slice(sequenceIndex + 1).join(''))
+  const sequenceTokens = chosen.tokens.map((tokens) => tokens[sequenceIndex])
+  const values = sequenceTokens.map((token) => Number(token))
+  // Tokens are placeholders, not letters the user prints. A prefix made only of
+  // {FY} must not become a series called FY.
+  const seriesSource = prefix.replace(/\{[^}]*\}/g, '')
+  const seriesMatch = seriesSource.match(/[A-Z]{2,8}/)
+  const candidateSeries = seriesMatch ? seriesMatch[0] : baseSetting.series
+  const series = SERIES_RE.test(candidateSeries) ? candidateSeries : baseSetting.series
+  const padding = Math.min(8, Math.max(1, ...sequenceTokens.map((token) => token.length)))
+  const maxValue = Math.max(...values)
+  const startNumber = Math.min(
+    99_999_999,
+    Math.max(maxValue + 1, (base.lastUsed ?? 0) + 1, base.startNumber)
+  )
+  const resetPeriod =
+    /\{(FY|YYYY)\}/.test(prefix) || /\{(FY|YYYY)\}/.test(suffix)
+      ? 'YEARLY'
+      : base.resetPeriod
+  const setting = {
+    series,
+    prefix,
+    suffix,
+    padding,
+    startNumber,
+    resetPeriod,
+    manualOverride: base.manualOverride
+  }
+
+  const error = validateNumberingSetting(setting)
+  if (!error) {
+    return { setting, references: cleaned.length, matchedPattern: chosen.pattern }
+  }
+
+  const fallback = settingOf(base, startNumber)
+  return {
+    setting: validateNumberingSetting(fallback) ? baseSetting : fallback,
+    references: cleaned.length,
+    matchedPattern: chosen.pattern,
+    reason: error
+  }
 }

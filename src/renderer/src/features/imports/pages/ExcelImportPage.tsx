@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, ArrowRight, Loader2 } from 'lucide-react'
 import { PageHeader } from '@/components/page-header'
 import { Button } from '@/components/ui/button'
 import { logger } from '@/lib/logger'
 import { cn } from '@/lib/utils'
+import { deriveNumberingFromReferences, formatVoucherNumber } from '@shared/numbering'
 import {
   activeSheet,
   canContinue,
@@ -74,6 +75,8 @@ export function ExcelImportPage({
   runtime?: ImportRuntime
 }): React.JSX.Element {
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const onboarding = searchParams.get('onboarding') === '1'
   const queryClient = useQueryClient()
   const runtime = useMemo(
     () => providedRuntime ?? (isTauri() ? appRuntime : createDemoRuntime()),
@@ -82,6 +85,7 @@ export function ExcelImportPage({
   const [state, dispatch] = useReducer(importReducer, undefined, () => createInitialState())
   const [readingFile, setReadingFile] = useState(false)
   const [runNonce, setRunNonce] = useState(0)
+  const [derivedNumbering, setDerivedNumbering] = useState(false)
   const [createdCounts, setCreatedCounts] = useState({
     parties: 0,
     items: 0,
@@ -394,8 +398,77 @@ export function ExcelImportPage({
       return map
     }
 
+    /**
+     * A first run has no sales series yet. If the imported invoices carry a
+     * number the user already prints, adopt that shape before any voucher is
+     * posted, so the imported and the new invoices share one series. A failure
+     * here never blocks the import.
+     */
+    async function alignSalesNumbering(plan: ImportPlan, traceId: string): Promise<void> {
+      if (!onboarding || current.target !== 'SALES' || runtime.source !== 'app') return
+      const listNumbering = runtime.listNumbering
+      const updateNumbering = runtime.updateNumbering
+      if (!listNumbering || !updateNumbering) return
+      const references = plan.bills
+        .map((bill) => bill.billNo)
+        .filter((billNo): billNo is string => Boolean(billNo))
+      if (references.length === 0) return
+      try {
+        const rows = await listNumbering()
+        const sales = rows.find((row) => row.voucherType === 'SALES')
+        if (!sales) return
+        const result = deriveNumberingFromReferences(references, sales)
+        const items = rows.map((row) =>
+          row.voucherType === 'SALES'
+            ? { voucherType: 'SALES' as const, ...result.setting }
+            : {
+                voucherType: row.voucherType,
+                series: row.series,
+                prefix: row.prefix,
+                suffix: row.suffix,
+                padding: row.padding,
+                startNumber: row.startNumber,
+                resetPeriod: row.resetPeriod,
+                manualOverride: row.manualOverride
+              }
+        )
+        await updateNumbering({ requestId: `import-${current.sessionId}`, items })
+        setDerivedNumbering(true)
+        void queryClient.invalidateQueries({ queryKey: ['numbering'] })
+        void queryClient.invalidateQueries({ queryKey: ['company', 'profile'] })
+        logger.info(
+          'import',
+          'numbering.derived',
+          {
+            references: references.length,
+            pattern: result.matchedPattern,
+            series: result.setting.series,
+            startNumber: result.setting.startNumber,
+            nextNumber: formatVoucherNumber(
+              result.setting.prefix,
+              result.setting.startNumber,
+              result.setting.padding,
+              result.setting.suffix,
+              { fy: sales.fy }
+            ),
+            reason: result.reason
+          },
+          traceId
+        )
+      } catch (error) {
+        logger.error(
+          'import',
+          'numbering.derive.fail',
+          { references: references.length },
+          traceId,
+          { message: errorMessage(error) }
+        )
+      }
+    }
+
     async function run(): Promise<void> {
       try {
+        await alignSalesNumbering(activePlan, runTrace)
         const ids = await ensureGroups(activePlan, runTrace)
         for (const runBill of queued) {
           dispatch({ type: 'BILL_PROGRESS', key: runBill.key, patch: { status: 'posting' } })
@@ -512,7 +585,7 @@ export function ExcelImportPage({
     }
 
     void run()
-  }, [state.step, runNonce, runtime, queryClient])
+  }, [state.step, runNonce, runtime, queryClient, onboarding])
 
   useEffect(() => {
     function onKey(event: KeyboardEvent): void {
@@ -760,6 +833,14 @@ export function ExcelImportPage({
               onRetry={retry}
               onReset={reset}
               onViewList={() => navigate(state.target === 'PURCHASE' ? '/purchases' : '/sales')}
+              onContinue={
+                onboarding
+                  ? () =>
+                      navigate(
+                        `/setup/numbering?imported=1${derivedNumbering ? '&derived=1' : ''}`
+                      )
+                  : undefined
+              }
             />
           ) : null}
         </div>

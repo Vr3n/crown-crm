@@ -543,3 +543,66 @@ Every import run, bill, party creation and voucher post is logged with one trace
 id. A stuck bill now fails after 30 seconds instead of waiting forever, and the
 log names the call that did not answer. See `27-logging-and-debugging.md` and
 run `npm run logs:errors` or `npm run logs -- trace <id>`.
+
+## 13. First run: import before numbering
+
+A new company reaches one first-run screen at `/setup/numbering`. It now asks
+one question before it shows the numbering form:
+
+- **Import from Excel** opens `/import/excel?onboarding=1`. The onboarding gate
+  lets that one route through while numbering is still unset.
+- **Start with blank books** reveals the existing numbering form.
+
+The importer is not reachable before numbering by any other route. The gate in
+`AppLayout` exempts only `/import/excel` with `onboarding=1`.
+
+### Deriving the sales series
+
+When an onboarding import targets sales, the page reads the printed invoice
+numbers from the plan and saves the SALES numbering row **before** the first
+voucher is posted. The rest of the rows keep their current values.
+
+`deriveNumberingFromReferences` in `src/shared/numbering.ts`:
+
+1. Groups the references by their non-digit shape. The largest group wins.
+2. Picks the digit position with the most distinct values. A tie takes the last
+   position, which is the sequence in a reference such as `SYN/2016-17/0001`.
+3. Takes the text before and after that position as the prefix and suffix, and
+   replaces a financial year (`2016-17`) or a four-digit year with `{FY}` or
+   `{YYYY}`.
+4. Reads the series from the letters in the prefix, ignoring tokens. A prefix
+   made only of `{FY}` falls back to the row's existing series.
+5. Sets the width from the sequence digits and starts at the highest number
+   plus one, the row's `lastUsed` plus one, or the configured start, whichever
+   is larger.
+
+Examples:
+
+| Printed references | Series | Prefix | Suffix | Width | Next |
+| --- | --- | --- | --- | --- | --- |
+| `SYN/2016-17/0001`, `SYN/2026-27/5233` | SYN | `SYN/{FY}/` | | 4 | `SYN/2026-27/5234` |
+| `84/2026-27`, `85/2026-27` | INV | | `/{FY}` | 2 | `86/2026-27` |
+| `2026-27/0001`, `2026-27/0002` | INV | `{FY}/` | | 4 | `2026-27/0003` |
+
+The result is validated with the same rules as the form. If the printed numbers
+produce no number, or produce a template longer than GST allows, the derivation
+returns a valid fallback and a reason. The importer logs the failure and still
+posts with the existing numbering.
+
+The imported vouchers keep their printed number as `referenceNo`. The app's own
+number continues the derived series. It does not renumber the historical bills
+to their old references.
+
+After the run, **Continue setup** returns to `/setup/numbering?imported=1` and
+the derived banner. A derived run adds `derived=1`. The numbering form shows the
+saved values for review. Saving the form marks onboarding complete.
+
+### Tests
+
+- `tests/shared/numbering-derivation.test.ts` covers both printed shapes, the
+  year-only prefix, a higher `lastUsed`, no number, and an over-long template.
+- `tests/renderer/setup-numbering.test.tsx` covers the question, the blank-books
+  reveal, the import link, the derived banner and the saved-numbering skip.
+- `tests/renderer/excel-import-page.test.tsx` drives the real page through an
+  onboarding sales import and asserts the recorded numbering update.
+

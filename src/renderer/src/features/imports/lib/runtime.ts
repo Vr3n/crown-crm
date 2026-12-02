@@ -6,6 +6,7 @@ import type {
   ItemRow,
   PartyRow
 } from '@shared/contracts/masters'
+import type { NumberingRow, UpdateNumberingInput } from '@shared/contracts/numbering'
 import type { PostVoucherInput } from '@shared/contracts/vouchers'
 import type { ImportResult } from '@shared/excel-import/types'
 
@@ -31,6 +32,8 @@ export interface ImportRuntime {
   createItem(input: CreateItemInput): Promise<ItemRow>
   createGroup(input: CreateAccountGroupInput): Promise<AccountGroupRow>
   postVoucher(input: PostVoucherInput): Promise<ImportResult>
+  listNumbering?(): Promise<NumberingRow[]>
+  updateNumbering?(input: UpdateNumberingInput): Promise<NumberingRow[]>
 }
 
 export function isTauri(): boolean {
@@ -66,5 +69,11 @@ export const appRuntime: ImportRuntime = {
   },
   postVoucher(input) {
     return window.api.vouchers.post(input)
+  },
+  listNumbering() {
+    return window.api.numbering.list()
+  },
+  updateNumbering(input) {
+    return window.api.numbering.update(input)
   }
 }

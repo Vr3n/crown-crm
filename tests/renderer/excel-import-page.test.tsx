@@ -8,12 +8,16 @@ import { ExcelImportPage } from '@/features/imports/pages/ExcelImportPage'
 import { createDemoRuntime } from '@/features/imports/lib/demo-runtime'
 import type { ImportRuntime } from '@/features/imports/lib/runtime'
 import type { CreateAccountGroupInput } from '@shared/contracts/masters'
+import type { NumberingRow, UpdateNumberingInput } from '@shared/contracts/numbering'
 
-function renderPage(runtime: ImportRuntime = createDemoRuntime()): void {
+function renderPage(
+  runtime: ImportRuntime = createDemoRuntime(),
+  path = '/import/excel'
+): void {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[path]}>
         <ExcelImportPage runtime={runtime} />
       </MemoryRouter>
     </QueryClientProvider>
@@ -174,6 +178,87 @@ describe('Excel importer page', () => {
 
     const importButton = screen.getByRole('button', { name: /import 7 sales invoices/i })
     await waitFor(() => expect(importButton).toBeEnabled())
+  })
+})
+
+describe('Excel importer onboarding', () => {
+  it('derives the sales numbering from the imported invoice numbers', async () => {
+    const user = userEvent.setup()
+    const base = createDemoRuntime()
+    const updates: UpdateNumberingInput[] = []
+    const rows: NumberingRow[] = [
+      {
+        voucherType: 'SALES',
+        label: 'Sales invoice',
+        series: 'INV',
+        prefix: 'INV/',
+        suffix: '',
+        padding: 4,
+        startNumber: 1,
+        resetPeriod: 'YEARLY',
+        manualOverride: false,
+        fy: '2026-27',
+        nextNumber: 'INV/0001',
+        lastUsed: 0,
+        usedCount: 0
+      },
+      {
+        voucherType: 'PURCHASE',
+        label: 'Purchase bill',
+        series: 'PUR',
+        prefix: 'PUR/',
+        suffix: '',
+        padding: 4,
+        startNumber: 1,
+        resetPeriod: 'YEARLY',
+        manualOverride: false,
+        fy: '2026-27',
+        nextNumber: 'PUR/0001',
+        lastUsed: 0,
+        usedCount: 0
+      }
+    ]
+    const runtime: ImportRuntime = {
+      ...base,
+      source: 'app',
+      listNumbering: async () => rows,
+      updateNumbering: async (input) => {
+        updates.push(input)
+        return rows
+      }
+    }
+
+    renderPage(runtime, '/import/excel?onboarding=1')
+    await user.click(screen.getByRole('button', { name: /sales invoices/i }))
+    await user.click(screen.getByRole('button', { name: /try the sample/i }))
+    await screen.findByRole('heading', { name: 'Sheet and range' })
+    await user.click(screen.getByRole('tab', { name: /sales may/i }))
+    expect(await screen.findByText(/9 data rows/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /map columns/i }))
+    await screen.findByRole('heading', { name: 'Match your columns' })
+    await user.click(screen.getByRole('button', { name: /check rows/i }))
+    await screen.findByRole('heading', { name: 'Sales invoices to create' })
+
+    const importButton = screen.getByRole('button', { name: /import 7 sales invoices/i })
+    await waitFor(() => expect(importButton).toBeEnabled())
+    await user.click(importButton)
+
+    await screen.findByRole('heading', { name: '7 sales invoices posted' }, { timeout: 10_000 })
+    expect(updates).toHaveLength(1)
+    expect(updates[0].requestId).toMatch(/^import-/)
+    expect(updates[0].items.find((item) => item.voucherType === 'SALES')).toMatchObject({
+      series: 'INV',
+      prefix: 'INV-',
+      suffix: '',
+      padding: 3,
+      startNumber: 208
+    })
+    expect(updates[0].items.find((item) => item.voucherType === 'PURCHASE')).toMatchObject({
+      series: 'PUR',
+      prefix: 'PUR/',
+      startNumber: 1
+    })
+    expect(screen.getByRole('button', { name: /continue setup/i })).toBeInTheDocument()
   })
 })
 

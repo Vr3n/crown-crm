@@ -6,13 +6,20 @@ import { Topbar } from '@/components/layout/Topbar'
 import { TooltipProvider } from '@/components/ui/tooltip'
 
 function OnboardingGate({ children }: { children: React.ReactNode }): React.JSX.Element {
+  const location = useLocation()
   const profile = useQuery({
     queryKey: ['company', 'profile'],
     queryFn: () => window.api.identity.company(),
     staleTime: 30_000
   })
 
-  if (profile.data && !profile.data.numberingSetupAt) {
+  // The importer is reachable before numbering so a first run can derive the
+  // sales series from the invoice numbers being imported.
+  const onboardingImport =
+    location.pathname === '/import/excel' &&
+    new URLSearchParams(location.search).get('onboarding') === '1'
+
+  if (profile.data && !profile.data.numberingSetupAt && !onboardingImport) {
     return <Navigate to="/setup/numbering" replace />
   }
   return <>{children}</>
