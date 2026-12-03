@@ -1013,6 +1013,40 @@ fn post_in_tx(
                 }
             }
         } else {
+            // A sale's reference is the customer's invoice number from the
+            // workbook. Keep its comparison form so a repeated import is caught
+            // by the same key shape the purchase path uses.
+            let reference_normalized = if input.voucher_type == "SALES" {
+                input
+                    .reference_no
+                    .as_deref()
+                    .map(numbering::normalize_supplier_bill_number)
+                    .filter(|normalized| !normalized.is_empty())
+            } else {
+                None
+            };
+            if let Some(normalized) = &reference_normalized {
+                let party_id = party.as_ref().map(|party| party.id).ok_or_else(|| {
+                    AppError::new(codes::PARTY_NOT_ALLOWED, "Select a customer for this voucher")
+                })?;
+                let fy = numbering::financial_year_label(&input.date, company.fy_start_month);
+                if let Some((existing_number, existing_date)) =
+                    repo::find_duplicate_sales_reference(
+                        conn,
+                        company_id,
+                        party_id,
+                        &fy,
+                        normalized,
+                    )?
+                {
+                    return Err(AppError::new(
+                        codes::DUPLICATE_SALES_REFERENCE,
+                        format!(
+                            "Invoice {existing_number} dated {existing_date} is already recorded for this customer"
+                        ),
+                    ));
+                }
+            }
             let (number, fy, series) = numbering::allocate_number(
                 conn,
                 company_id,
@@ -1020,7 +1054,7 @@ fn post_in_tx(
                 &input.date,
                 input.manual_number,
             )?;
-            (number, fy, series, "INTERNAL".to_string(), None)
+            (number, fy, series, "INTERNAL".to_string(), reference_normalized)
         };
 
     let due_date = match &input.due_date {

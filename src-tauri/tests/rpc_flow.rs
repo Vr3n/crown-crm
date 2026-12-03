@@ -990,6 +990,201 @@ fn supplier_bill_numbering_flow() {
 }
 
 #[test]
+fn sales_reference_duplicate_flow() {
+    let mut app = Harness::new("sales-reference");
+
+    app.call(
+        "identity:setup",
+        json!({
+            "name": "Sales Reference Traders",
+            "ownerFullName": "Owner",
+            "ownerEmail": "owner@sales-reference.test",
+            "ownerPassword": "correct-horse",
+            "stateCode": "27",
+            "booksBeginDate": "2026-04-01"
+        }),
+    );
+
+    let units = app.call("units:list", json!({}));
+    let nos_id = units
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|unit| unit["symbol"] == json!("nos"))
+        .and_then(|unit| unit["id"].as_i64())
+        .expect("Nos unit");
+
+    let customer_a = app.call(
+        "parties:create",
+        json!({
+            "name": "Customer A",
+            "stateCode": "27",
+            "isCustomer": true,
+            "creditDays": 0
+        }),
+    )["id"]
+        .as_i64()
+        .expect("customer A id");
+    let customer_b = app.call(
+        "parties:create",
+        json!({
+            "name": "Customer B",
+            "stateCode": "27",
+            "isCustomer": true,
+            "creditDays": 0
+        }),
+    )["id"]
+        .as_i64()
+        .expect("customer B id");
+
+    let item_id = app.call(
+        "items:create",
+        json!({
+            "name": "Packing Tape",
+            "hsnSac": "3919",
+            "uomId": nos_id,
+            "gstRateBps": 1800,
+            "cessRateBps": 0,
+            "isService": false,
+            "salePriceMinor": 10_000,
+            "purchasePriceMinor": 8_000,
+            "salePriceIncludesTax": true,
+            "purchasePriceIncludesTax": false,
+            "openingQtyE4": 0,
+            "openingRateMinor": 0
+        }),
+    )["id"]
+        .as_i64()
+        .expect("item id");
+
+    let line = json!({
+        "itemId": item_id,
+        "description": "Packing Tape",
+        "qtyE4": 10_000,
+        "rateMinor": 10_000,
+        "rateIncludesTax": false,
+        "discountBps": 0,
+        "gstRateBps": 1800
+    });
+
+    let first_input = json!({
+        "requestId": "sales-reference-0001",
+        "type": "SALES",
+        "date": "2026-04-10",
+        "partyId": customer_a,
+        "placeOfSupplyStateCode": "27",
+        "referenceNo": "  SO/2026-27/101  ",
+        "lines": [line.clone()]
+    });
+    let first = app.call("vouchers:post", first_input.clone());
+    let first_id = first["id"].as_i64().expect("first sale id");
+    let first_number = first["number"].as_str().expect("first sale number").to_string();
+
+    let normalized: String = app
+        .inner
+        .conn
+        .query_row(
+            "SELECT number_normalized FROM vouchers WHERE id = ?1",
+            [first_id],
+            |row| row.get(0),
+        )
+        .expect("stored normalized reference");
+    assert_eq!(normalized, "SO202627101");
+
+    // A replay of the same request returns the original before duplicate checks.
+    let replay = app.call("vouchers:post", first_input);
+    assert_eq!(replay["id"], json!(first_id));
+    assert_eq!(replay["number"], json!(first_number));
+
+    // A differently spaced and punctuated reference is the same customer invoice.
+    let duplicate = app.call_error(
+        "vouchers:post",
+        json!({
+            "requestId": "sales-reference-0002",
+            "type": "SALES",
+            "date": "2026-05-01",
+            "partyId": customer_a,
+            "placeOfSupplyStateCode": "27",
+            "referenceNo": "so 2026-27.101",
+            "lines": [line.clone()]
+        }),
+    );
+    assert_eq!(
+        duplicate.code, "DUPLICATE_SALES_REFERENCE",
+        "duplicate: {duplicate:?}"
+    );
+    assert!(duplicate.message.contains(&first_number), "{}", duplicate.message);
+    assert!(duplicate.message.contains("2026-04-10"), "{}", duplicate.message);
+
+    // The same reference belongs to a different customer.
+    let other = app.call(
+        "vouchers:post",
+        json!({
+            "requestId": "sales-reference-0003",
+            "type": "SALES",
+            "date": "2026-04-10",
+            "partyId": customer_b,
+            "placeOfSupplyStateCode": "27",
+            "referenceNo": "SO/2026-27/101",
+            "lines": [line.clone()]
+        }),
+    );
+    assert!(
+        other["id"].as_i64().is_some_and(|id| id != first_id),
+        "other: {other}"
+    );
+
+    // A blank or null reference is never a duplicate.
+    let blank = app.call(
+        "vouchers:post",
+        json!({
+            "requestId": "sales-reference-0004",
+            "type": "SALES",
+            "date": "2026-04-11",
+            "partyId": customer_a,
+            "placeOfSupplyStateCode": "27",
+            "referenceNo": "",
+            "lines": [line.clone()]
+        }),
+    );
+    let null = app.call(
+        "vouchers:post",
+        json!({
+            "requestId": "sales-reference-0005",
+            "type": "SALES",
+            "date": "2026-04-11",
+            "partyId": customer_a,
+            "placeOfSupplyStateCode": "27",
+            "referenceNo": null,
+            "lines": [line.clone()]
+        }),
+    );
+    assert_ne!(blank["id"], null["id"], "blank: {blank}, null: {null}");
+
+    // Cancelling frees the reference, mirroring the purchase path.
+    app.call(
+        "vouchers:cancel",
+        json!({ "id": first_id, "reason": "Re-imported" }),
+    );
+    let reentered = app.call(
+        "vouchers:post",
+        json!({
+            "requestId": "sales-reference-0006",
+            "type": "SALES",
+            "date": "2026-04-10",
+            "partyId": customer_a,
+            "placeOfSupplyStateCode": "27",
+            "referenceNo": "SO/2026-27/101",
+            "lines": [line]
+        }),
+    );
+    assert!(
+        reentered["id"].as_i64().is_some_and(|id| id != first_id),
+        "reentered: {reentered}"
+    );
+}
+
+#[test]
 fn account_group_hierarchy_behaves_as_a_tree() {
     let mut app = Harness::new("hierarchy");
 

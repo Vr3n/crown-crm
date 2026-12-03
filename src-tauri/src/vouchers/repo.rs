@@ -204,7 +204,8 @@ pub struct NewVoucher {
     pub number: String,
     /// `INTERNAL` or `SUPPLIER`; mirrors `vouchers.number_source`.
     pub number_source: String,
-    /// Comparison form of a supplier bill number, null for internal numbering.
+    /// Comparison form of the document's external identifier: the supplier bill
+    /// number for a supplier-numbered purchase, the reference number for a sale.
     pub number_normalized: Option<String>,
     pub fy: String,
     pub date: String,
@@ -795,6 +796,28 @@ pub fn find_duplicate_supplier_bill(
                AND fy = ?3 AND number_normalized = ?4 AND status <> 'CANCELLED'
              ORDER BY id LIMIT 1",
             params![company_id, party_id, fy, number_normalized],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        )
+        .optional()?)
+}
+
+/// The first live sale with the same customer, financial year and normalized
+/// reference number. Cancelled invoices do not reserve a reference, so they are
+/// excluded here.
+pub fn find_duplicate_sales_reference(
+    conn: &Connection,
+    company_id: i64,
+    party_id: i64,
+    fy: &str,
+    reference_normalized: &str,
+) -> AppResult<Option<(String, String)>> {
+    Ok(conn
+        .query_row(
+            "SELECT number, voucher_date FROM vouchers
+             WHERE company_id = ?1 AND voucher_type = 'SALES' AND party_id = ?2
+               AND fy = ?3 AND number_normalized = ?4 AND status <> 'CANCELLED'
+             ORDER BY id LIMIT 1",
+            params![company_id, party_id, fy, reference_normalized],
             |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
         )
         .optional()?)
