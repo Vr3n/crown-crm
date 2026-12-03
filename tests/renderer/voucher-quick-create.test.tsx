@@ -20,6 +20,8 @@ const CREATED_PARTY: PartyRow = {
   notes: null,
   isCustomer: false,
   isSupplier: true,
+  groupId: null,
+  groupName: null,
   creditDays: 7,
   creditLimitMinor: 0,
   openingBalanceMinor: 0,

@@ -38,17 +38,24 @@ function xlsxFile(sheets: { name: string; rows: unknown[][] }[], fileName: strin
 function recordingRuntime(): {
   runtime: ImportRuntime
   created: { id: number; name: string; parentId: number | null }[]
+  parties: { name: string; groupId?: number }[]
 } {
   const base = createDemoRuntime()
   const created: { id: number; name: string; parentId: number | null }[] = []
+  const parties: { name: string; groupId?: number }[] = []
   return {
     created,
+    parties,
     runtime: {
       ...base,
       createGroup: async (input: CreateAccountGroupInput) => {
         const row = await base.createGroup(input)
         created.push({ id: row.id, name: input.name, parentId: input.parentId ?? null })
         return row
+      },
+      createParty: async (input) => {
+        parties.push({ name: input.name, groupId: input.groupId ?? undefined })
+        return base.createParty(input)
       }
     }
   }
@@ -430,6 +437,49 @@ describe('Excel importer account groups', () => {
     expect(fixedAssets.parentId).toBeNull()
     expect(plant.parentId).toBe(fixedAssets.id)
     expect(machinery.parentId).toBe(plant.id)
+  })
+
+  it('creates the sales party under the asset group the bill names', async () => {
+    const user = userEvent.setup()
+    const { runtime, created, parties } = recordingRuntime()
+    renderPage(runtime)
+    const file = xlsxFile(
+      [
+        {
+          name: 'Bills',
+          rows: [
+            ['Invoice No', 'Date', 'Customer', 'Item', 'Qty', 'Rate', 'GST %', 'Group'],
+            ['A-1', '05-04-2026', 'North Traders', 'SSD 256GB', 1, 100, 18, 'North Debtors']
+          ]
+        },
+        {
+          name: 'Groups',
+          rows: [
+            ['Group Name', 'Parent', 'Nature'],
+            ['Current Assets', null, 'ASSET'],
+            ['North Debtors', 'Current Assets', null]
+          ]
+        }
+      ],
+      'sales-groups.xlsx'
+    )
+
+    await user.click(screen.getByRole('button', { name: /sales invoices/i }))
+    await user.upload(screen.getByLabelText('Choose an Excel file'), file)
+    await screen.findByRole('heading', { name: 'Sheet and range' })
+    await user.click(screen.getByRole('button', { name: /map columns/i }))
+    await screen.findByRole('heading', { name: 'Match your columns' })
+    await user.click(screen.getByRole('button', { name: /check rows/i }))
+    await screen.findByRole('heading', { name: 'Sales invoices to create' })
+
+    const importButton = screen.getByRole('button', { name: /import 1 sales invoice/i })
+    await waitFor(() => expect(importButton).toBeEnabled())
+    await user.click(importButton)
+    await screen.findByRole('heading', { name: '1 sales invoice posted' }, { timeout: 10_000 })
+
+    const north = created.find((group) => group.name === 'North Debtors')
+    expect(north).toBeDefined()
+    expect(parties).toEqual([{ name: 'North Traders', groupId: north?.id }])
   })
 
   it('reports a cycle as an issue row and imports the bills anyway', async () => {

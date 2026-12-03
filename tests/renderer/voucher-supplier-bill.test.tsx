@@ -19,6 +19,8 @@ const SUPPLIER: PartyRow = {
   notes: null,
   isCustomer: false,
   isSupplier: true,
+  groupId: null,
+  groupName: null,
   creditDays: 0,
   creditLimitMinor: 0,
   openingBalanceMinor: 0,

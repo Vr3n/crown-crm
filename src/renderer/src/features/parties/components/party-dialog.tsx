@@ -1,8 +1,15 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useForm } from '@tanstack/react-form'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue
+} from '@/components/ui/select'
 import {
   Dialog,
   DialogClose,
@@ -158,6 +165,28 @@ export function PartyDialog({
   const values = form.state.values
   const roleError = form.state.isSubmitted && !values.isCustomer && !values.isSupplier
 
+  const groups = useQuery({
+    queryKey: ['accounts', 'groups'],
+    queryFn: () => window.api.accounts.groups()
+  })
+  // A customer ledger is an asset; a supplier ledger is a liability. The two
+  // seeded groups stay the default so an untouched party behaves as before.
+  const primaryNature = values.isCustomer ? 'ASSET' : 'LIABILITY'
+  const defaultGroupName = values.isCustomer ? 'Sundry Debtors' : 'Sundry Creditors'
+  const groupOptions = (groups.data ?? []).filter(
+    (group) =>
+      group.nature === primaryNature &&
+      (group.isActive || String(group.id) === values.groupId)
+  )
+  const selectedGroupId = groupOptions.some(
+    (group) => String(group.id) === values.groupId
+  )
+    ? values.groupId
+    : '0'
+  const groupLabel =
+    groupOptions.find((group) => String(group.id) === selectedGroupId)?.name ??
+    `Default (${defaultGroupName})`
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[92vh] sm:max-w-[860px]">
@@ -248,7 +277,10 @@ export function PartyDialog({
                         id="isCustomer"
                         checked={field.state.value}
                         disabled={editing}
-                        onCheckedChange={(checked) => field.handleChange(checked === true)}
+                        onCheckedChange={(checked) => {
+                          field.handleChange(checked === true)
+                          form.setFieldValue('groupId', '')
+                        }}
                         aria-required
                       />
                       Customer
@@ -265,7 +297,10 @@ export function PartyDialog({
                         id="isSupplier"
                         checked={field.state.value}
                         disabled={editing}
-                        onCheckedChange={(checked) => field.handleChange(checked === true)}
+                        onCheckedChange={(checked) => {
+                          field.handleChange(checked === true)
+                          form.setFieldValue('groupId', '')
+                        }}
                         aria-required
                       />
                       Supplier
@@ -274,6 +309,42 @@ export function PartyDialog({
                 </form.Field>
               </div>
             </Field>
+
+            <form.Field name="groupId">
+              {(field) => (
+                <Field
+                  id="party-group"
+                  label="Ledger group"
+                  className="sm:col-span-3"
+                  help={FIELD_HELP.party.groupId}
+                  hint={
+                    values.isCustomer
+                      ? 'Customers sit under an asset group. The default is Sundry Debtors.'
+                      : 'Suppliers sit under a liability group. The default is Sundry Creditors.'
+                  }
+                >
+                  <Select
+                    value={selectedGroupId}
+                    onValueChange={(value) => field.handleChange(value)}
+                    disabled={groups.isLoading}
+                  >
+                    <SelectTrigger id="party-group" className="w-full">
+                      <SelectValue placeholder={`Default (${defaultGroupName})`}>
+                        {groupLabel}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="0">Default ({defaultGroupName})</SelectItem>
+                      {groupOptions.map((group) => (
+                        <SelectItem key={group.id} value={String(group.id)}>
+                          <span style={{ paddingLeft: group.depth * 12 }}>{group.name}</span>
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </Field>
+              )}
+            </form.Field>
           </div>
 
           {save.isError ? (

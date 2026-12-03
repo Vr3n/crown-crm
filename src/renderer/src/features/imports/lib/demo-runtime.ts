@@ -53,6 +53,8 @@ function party(
     notes: null,
     isCustomer: roles.customer,
     isSupplier: roles.supplier,
+    groupId: null,
+    groupName: null,
     creditDays: 30,
     creditLimitMinor: 0,
     openingBalanceMinor: 0,
@@ -200,6 +202,9 @@ export function createDemoRuntime(): ImportRuntime {
     },
     async createParty(input: CreatePartyInput) {
       await wait(120)
+      const group = input.groupId
+        ? groups.find((row) => row.id === input.groupId)
+        : undefined
       const created: PartyRow = {
         id: nextPartyId++,
         name: input.name,
@@ -211,6 +216,8 @@ export function createDemoRuntime(): ImportRuntime {
         notes: input.notes ?? null,
         isCustomer: input.isCustomer,
         isSupplier: input.isSupplier,
+        groupId: group?.id ?? null,
+        groupName: group?.name ?? null,
         creditDays: input.creditDays,
         creditLimitMinor: input.creditLimitMinor,
         openingBalanceMinor: input.openingBalanceMinor,

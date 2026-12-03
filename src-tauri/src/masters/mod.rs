@@ -121,6 +121,23 @@ fn optional_positive_int(value: &Value, key: &str) -> AppResult<Option<i64>> {
     }
 }
 
+/// Patch field for `groupId`: absent keeps the group, `null` resets it to the
+/// seeded default, and a positive id moves the primary ledger.
+fn patch_group_id(value: &Value) -> AppResult<Option<Option<i64>>> {
+    let Some(raw) = value.get("groupId") else {
+        return Ok(None);
+    };
+    match raw {
+        Value::Null => Ok(Some(None)),
+        other => match other.as_i64() {
+            Some(number) if number > 0 => Ok(Some(Some(number))),
+            _ => Err(AppError::validation(
+                "groupId: Number must be greater than 0",
+            )),
+        },
+    }
+}
+
 /// Patch field for nullable text: absent keeps, null/"" clears, text is trimmed.
 fn patch_text(
     value: &Value,
@@ -315,6 +332,7 @@ fn create_party(ctx: &mut Ctx<'_>, input: &Value) -> AppResult<Value> {
         billing_address: optional_text(input, "billingAddress", "Billing address", 500)?,
         is_customer: opt_bool(input, "isCustomer").unwrap_or(false),
         is_supplier: opt_bool(input, "isSupplier").unwrap_or(false),
+        group_id: optional_positive_int(input, "groupId")?,
         credit_days: int_or(input, "creditDays", 0, 0, 365)?,
         credit_limit_minor: int_or(input, "creditLimitMinor", 0, 0, i64::MAX)?,
         opening_balance_minor: opt_i64(input, "openingBalanceMinor").unwrap_or(0),
@@ -331,6 +349,10 @@ fn create_party(ctx: &mut Ctx<'_>, input: &Value) -> AppResult<Value> {
             return Err(AppError::internal("Select customer, supplier, or both"));
         }
         let id = repo::insert_party(ctx.db(), company_id, &new)?;
+        let group = match new.group_id {
+            Some(group_id) => repo::PartyGroupChange::MoveTo(group_id),
+            None => repo::PartyGroupChange::Keep,
+        };
         repo::ensure_party_accounts(
             ctx.db(),
             company_id,
@@ -338,6 +360,7 @@ fn create_party(ctx: &mut Ctx<'_>, input: &Value) -> AppResult<Value> {
             &new.name,
             new.is_customer,
             new.is_supplier,
+            group,
         )?;
         repo::find_party(ctx.db(), company_id, id)?
             .ok_or_else(|| AppError::internal("Party could not be created"))
@@ -365,6 +388,7 @@ fn update_party(ctx: &mut Ctx<'_>, input: &Value) -> AppResult<Value> {
     patch.credit_limit_minor = optional_int_range(input, "creditLimitMinor", 0, i64::MAX)?;
     patch.is_customer = opt_bool(input, "isCustomer");
     patch.is_supplier = opt_bool(input, "isSupplier");
+    patch.group_id = patch_group_id(input)?;
     if let Some(opening_balance_minor) = opt_i64(input, "openingBalanceMinor") {
         patch.opening_balance_minor = Some(opening_balance_minor);
         patch.opening_balance_date = patch_text(input, "openingBalanceDate", "Opening balance date", 10)?;

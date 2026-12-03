@@ -51,6 +51,14 @@ export const FIELD_HELP = {
       summary: 'The date the opening balance applies to.',
       points: ['Defaults to the books begin date.', 'Cannot be changed after the party is saved.']
     },
+    groupId: {
+      summary: 'The account group this party ledger sits under.',
+      points: [
+        'Customers sit under an asset group, suppliers under a liability group.',
+        'The default is Sundry Debtors or Sundry Creditors.',
+        'Sub-groups keep regions, channels or agents together in reports.'
+      ]
+    },
     role: {
       summary: 'Whether this party buys from you, sells to you, or both.',
       points: ['Customers appear on sales.', 'Suppliers appear on purchases.']

@@ -310,7 +310,8 @@ export function ExcelImportPage({
     async function ensureParty(
       bill: ImportBill,
       target: ImportTarget,
-      traceId: string
+      traceId: string,
+      groupId: number | null
     ): Promise<number> {
       if (bill.partyId) {
         logger.debug('import', 'party.matched', { partyId: bill.partyId }, traceId)
@@ -336,6 +337,7 @@ export function ExcelImportPage({
             stateCode: bill.placeOfSupply,
             isCustomer: target === 'SALES',
             isSupplier: target === 'PURCHASE',
+            ...(groupId !== null ? { groupId } : {}),
             creditDays: 30,
             creditLimitMinor: 0,
             openingBalanceMinor: 0
@@ -503,8 +505,19 @@ export function ExcelImportPage({
             },
             runTrace
           )
-          const ledgerGroupId = bill.groupKey ? (ids.get(bill.groupKey) ?? null) : null
-          if (bill.groupKey && ledgerGroupId !== null) assignedLedgers += 1
+          // The party ledger keeps the group the bill names, but only when the
+          // group's nature can hold that party: debtors are assets, creditors
+          // are liabilities. A contradictory or unknown group falls back to the
+          // seeded default instead of failing the whole bill.
+          const plannedGroup = bill.groupKey
+            ? activePlan.groups.find((group) => group.key === bill.groupKey)
+            : undefined
+          const expectedNature = current.target === 'SALES' ? 'ASSET' : 'LIABILITY'
+          const ledgerGroupId =
+            plannedGroup && plannedGroup.nature === expectedNature
+              ? (ids.get(plannedGroup.key) ?? null)
+              : null
+          if (ledgerGroupId !== null) assignedLedgers += 1
           if (bill.groupName) {
             logger.info(
               'import',
@@ -514,7 +527,7 @@ export function ExcelImportPage({
             )
           }
           try {
-            const partyId = await ensureParty(bill, current.target, runTrace)
+            const partyId = await ensureParty(bill, current.target, runTrace, ledgerGroupId)
             const itemIds = await ensureItems(bill, current.target, runTrace)
             const input = buildVoucherInput(
               activePlan,

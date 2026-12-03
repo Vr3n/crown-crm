@@ -11,6 +11,7 @@ export interface PartyForm {
   billingAddress: string
   isCustomer: boolean
   isSupplier: boolean
+  groupId: string
   creditDays: string
   creditLimit: string
   openingBalance: string
@@ -44,6 +45,7 @@ export const blankPartyForm = (role: PartyRoleDefault = 'CUSTOMER'): PartyForm =
   billingAddress: '',
   isCustomer: role !== 'SUPPLIER',
   isSupplier: role !== 'CUSTOMER',
+  groupId: '',
   creditDays: '0',
   creditLimit: '0',
   openingBalance: '0',
@@ -60,6 +62,7 @@ export function partyToForm(party: PartyRow): PartyForm {
     billingAddress: '',
     isCustomer: party.isCustomer,
     isSupplier: party.isSupplier,
+    groupId: party.groupId ? String(party.groupId) : '',
     creditDays: String(party.creditDays),
     creditLimit: minorToMajor(party.creditLimitMinor, 'INR'),
     openingBalance: minorToMajor(party.openingBalanceMinor, 'INR'),
@@ -92,6 +95,7 @@ export const partyFormSchema = z
     billingAddress: z.string().max(500),
     isCustomer: z.boolean(),
     isSupplier: z.boolean(),
+    groupId: z.string(),
     creditDays: z.string().refine((v) => {
       const days = Number(v)
       return Number.isInteger(days) && days >= 0 && days <= 365
@@ -126,6 +130,7 @@ export function partyFormToInput(form: PartyForm): CreatePartyInput {
     stateCode: form.stateCode.trim() || null,
     isCustomer: form.isCustomer,
     isSupplier: form.isSupplier,
+    groupId: form.groupId ? Number(form.groupId) : undefined,
     creditDays: Number(form.creditDays),
     creditLimitMinor: toMinor(form.creditLimit),
     openingBalanceMinor: toMinor(form.openingBalance),

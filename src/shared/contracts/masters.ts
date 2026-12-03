@@ -16,6 +16,9 @@ export interface PartyRow {
   notes: string | null
   isCustomer: boolean
   isSupplier: boolean
+  /** The ledger group of the party's primary ledger: debtor for customers, creditor for suppliers. */
+  groupId: number | null
+  groupName: string | null
   creditDays: number
   creditLimitMinor: number
   openingBalanceMinor: number
@@ -42,6 +45,8 @@ export const createPartyInputSchema = z.object({
   billingAddress: z.string().max(500).optional().nullable(),
   isCustomer: z.boolean().default(false),
   isSupplier: z.boolean().default(false),
+  /** Places the primary ledger under this group. Omitted keeps the seeded default. */
+  groupId: z.number().int().positive().optional().nullable(),
   creditDays: z.number().int().min(0).max(365).default(0),
   creditLimitMinor: z.number().int().min(0).default(0),
   openingBalanceMinor: z.number().int().default(0),

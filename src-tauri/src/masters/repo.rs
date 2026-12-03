@@ -26,6 +26,8 @@ pub struct Party {
     pub notes: Option<String>,
     pub is_customer: bool,
     pub is_supplier: bool,
+    pub group_id: Option<i64>,
+    pub group_name: Option<String>,
     pub credit_days: i64,
     pub credit_limit_minor: i64,
     pub opening_balance_minor: i64,
@@ -46,6 +48,8 @@ impl Party {
             "notes": self.notes,
             "isCustomer": self.is_customer,
             "isSupplier": self.is_supplier,
+            "groupId": self.group_id,
+            "groupName": self.group_name,
             "creditDays": self.credit_days,
             "creditLimitMinor": self.credit_limit_minor,
             "openingBalanceMinor": self.opening_balance_minor,
@@ -65,8 +69,13 @@ const PARTY_SELECT: &str = "SELECT p.id, p.name, p.phone, p.email, p.gstin, p.st
          JOIN party_accounts pa ON pa.account_id = l.account_id
          JOIN vouchers v ON v.id = l.voucher_id AND v.status = 'POSTED'
          WHERE pa.party_id = p.id AND l.company_id = p.company_id
-       ), 0) AS balance_minor
-     FROM parties p";
+       ), 0) AS balance_minor,
+       g.id AS group_id, g.name AS group_name
+     FROM parties p
+     LEFT JOIN party_accounts pa ON pa.party_id = p.id AND pa.company_id = p.company_id
+       AND pa.role = CASE WHEN p.is_customer = 1 THEN 'DEBTOR' ELSE 'CREDITOR' END
+     LEFT JOIN accounts a ON a.id = pa.account_id AND a.company_id = p.company_id
+     LEFT JOIN account_groups g ON g.id = a.group_id AND g.company_id = p.company_id";
 
 fn map_party(row: &rusqlite::Row<'_>) -> rusqlite::Result<Party> {
     Ok(Party {
@@ -80,6 +89,8 @@ fn map_party(row: &rusqlite::Row<'_>) -> rusqlite::Result<Party> {
         notes: row.get(7)?,
         is_customer: row.get::<_, i64>(8)? != 0,
         is_supplier: row.get::<_, i64>(9)? != 0,
+        group_id: row.get(15)?,
+        group_name: row.get(16)?,
         credit_days: row.get(10)?,
         credit_limit_minor: row.get(11)?,
         opening_balance_minor: row.get(12)?,
@@ -143,6 +154,7 @@ pub struct NewParty {
     pub billing_address: Option<String>,
     pub is_customer: bool,
     pub is_supplier: bool,
+    pub group_id: Option<i64>,
     pub credit_days: i64,
     pub credit_limit_minor: i64,
     pub opening_balance_minor: i64,
@@ -194,6 +206,9 @@ pub struct PartyPatch {
     pub opening_balance_date: Option<Option<String>>,
     pub is_customer: Option<bool>,
     pub is_supplier: Option<bool>,
+    /// `None` keeps the ledger group, `Some(None)` resets it to the seeded
+    /// default, `Some(Some(id))` moves the primary ledger under that group.
+    pub group_id: Option<Option<i64>>,
 }
 
 /// Applies a patch, then keeps the party's ledger account names in step with
@@ -280,8 +295,13 @@ pub fn update_party(
     values.push(id.into());
     conn.execute(&sql, params_from_iter(values))?;
 
-    if patch.is_customer.is_some() || patch.is_supplier.is_some() {
+    if patch.is_customer.is_some() || patch.is_supplier.is_some() || patch.group_id.is_some() {
         if let Some(party) = find_party(conn, company_id, id)? {
+            let group = match &patch.group_id {
+                None => PartyGroupChange::Keep,
+                Some(None) => PartyGroupChange::ResetToDefault,
+                Some(Some(group_id)) => PartyGroupChange::MoveTo(*group_id),
+            };
             ensure_party_accounts(
                 conn,
                 company_id,
@@ -289,6 +309,7 @@ pub fn update_party(
                 &party.name,
                 party.is_customer,
                 party.is_supplier,
+                group,
             )?;
         }
     }
@@ -356,7 +377,119 @@ pub fn party_accounts_for(
     Ok(accounts)
 }
 
-/// Creates the party's sundry debtor/creditor ledger accounts when missing.
+/// Where a party's primary ledger should sit after a create or update.
+#[derive(Debug, Clone, Copy)]
+pub enum PartyGroupChange {
+    /// Create missing accounts under the seeded groups; leave existing ones.
+    Keep,
+    /// Move the primary ledger under this group.
+    MoveTo(i64),
+    /// Move every existing party ledger back to its seeded group.
+    ResetToDefault,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PartyLedgerRole {
+    Debtor,
+    Creditor,
+}
+
+impl PartyLedgerRole {
+    fn nature(self) -> &'static str {
+        match self {
+            Self::Debtor => "ASSET",
+            Self::Creditor => "LIABILITY",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Debtor => "debtor",
+            Self::Creditor => "creditor",
+        }
+    }
+}
+
+/// A customer's primary ledger is the debtor side; every other party's is the
+/// creditor side. A party that is both keeps the debtor ledger as its primary.
+fn primary_party_role(is_customer: bool) -> PartyLedgerRole {
+    if is_customer {
+        PartyLedgerRole::Debtor
+    } else {
+        PartyLedgerRole::Creditor
+    }
+}
+
+fn seeded_party_groups(conn: &Connection, company_id: i64) -> AppResult<(i64, i64)> {
+    let debtor: Option<i64> = conn
+        .query_row(
+            "SELECT id FROM account_groups WHERE company_id = ?1 AND name = 'Sundry Debtors'",
+            params![company_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let creditor: Option<i64> = conn
+        .query_row(
+            "SELECT id FROM account_groups WHERE company_id = ?1 AND name = 'Sundry Creditors'",
+            params![company_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    match (debtor, creditor) {
+        (Some(debtor), Some(creditor)) => Ok((debtor, creditor)),
+        _ => Err(AppError::internal("Party groups are missing")),
+    }
+}
+
+/// Reads a group in this company and enforces Tally's classification rule: a
+/// debtor ledger sits under an asset group, a creditor ledger under a
+/// liability group. Returns the group's nature.
+fn resolve_party_group(
+    conn: &Connection,
+    company_id: i64,
+    group_id: i64,
+    role: PartyLedgerRole,
+) -> AppResult<String> {
+    let nature: Option<String> = conn
+        .query_row(
+            "SELECT nature FROM account_groups WHERE company_id = ?1 AND id = ?2",
+            params![company_id, group_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(nature) = nature else {
+        return Err(AppError::not_found("Account group not found"));
+    };
+    if nature != role.nature() {
+        return Err(AppError::new(
+            crate::error::codes::PARTY_GROUP_MISMATCH,
+            format!(
+                "A {} ledger needs a group whose nature is {}.",
+                role.label(),
+                role.nature()
+            ),
+        ));
+    }
+    Ok(nature)
+}
+
+fn move_party_account(
+    conn: &Connection,
+    company_id: i64,
+    account_id: i64,
+    group_id: i64,
+    nature: &str,
+) -> AppResult<()> {
+    conn.execute(
+        "UPDATE accounts SET group_id = ?1, type = ?2 WHERE company_id = ?3 AND id = ?4",
+        params![group_id, nature, company_id, account_id],
+    )?;
+    Ok(())
+}
+
+/// Creates the party's sundry debtor/creditor ledger accounts when missing, and
+/// moves the primary one when the caller asked for a different group. Moving
+/// keeps the account id, so opening balances and posted lines stay attached.
 pub fn ensure_party_accounts(
     conn: &Connection,
     company_id: i64,
@@ -364,56 +497,99 @@ pub fn ensure_party_accounts(
     party_name: &str,
     is_customer: bool,
     is_supplier: bool,
+    group: PartyGroupChange,
 ) -> AppResult<()> {
-    let debtor_group: Option<i64> = conn
-        .query_row(
-            "SELECT id FROM account_groups WHERE company_id = ?1 AND name = 'Sundry Debtors'",
-            params![company_id],
-            |row| row.get(0),
-        )
-        .optional()?;
-    let creditor_group: Option<i64> = conn
-        .query_row(
-            "SELECT id FROM account_groups WHERE company_id = ?1 AND name = 'Sundry Creditors'",
-            params![company_id],
-            |row| row.get(0),
-        )
-        .optional()?;
-    let (Some(debtor_group), Some(creditor_group)) = (debtor_group, creditor_group) else {
-        return Err(AppError::internal("Party groups are missing"));
-    };
-
+    let (default_debtor, default_creditor) = seeded_party_groups(conn, company_id)?;
     let existing = party_accounts_for(conn, company_id, party_id)?;
 
-    if is_customer && existing.debtor.is_none() {
-        conn.execute(
-            "INSERT INTO accounts (company_id, group_id, name, type) VALUES (?1, ?2, ?3, 'ASSET')",
-            params![company_id, debtor_group, party_name],
-        )?;
-        let account_id = conn.last_insert_rowid();
-        conn.execute(
-            "INSERT INTO party_accounts (company_id, party_id, account_id, role)
-             VALUES (?1, ?2, ?3, 'DEBTOR')",
-            params![company_id, party_id, account_id],
-        )?;
+    let mut debtor_group = default_debtor;
+    let mut creditor_group = default_creditor;
+    let mut debtor_nature = "ASSET".to_string();
+    let mut creditor_nature = "LIABILITY".to_string();
+
+    if let PartyGroupChange::MoveTo(group_id) = group {
+        let role = primary_party_role(is_customer);
+        let nature = resolve_party_group(conn, company_id, group_id, role)?;
+        match role {
+            PartyLedgerRole::Debtor => {
+                debtor_group = group_id;
+                debtor_nature = nature;
+            }
+            PartyLedgerRole::Creditor => {
+                creditor_group = group_id;
+                creditor_nature = nature;
+            }
+        }
     }
 
-    if is_supplier && existing.creditor.is_none() {
-        let name = if is_customer {
-            format!("{party_name} (Creditor)")
-        } else {
-            party_name.to_string()
-        };
-        conn.execute(
-            "INSERT INTO accounts (company_id, group_id, name, type) VALUES (?1, ?2, ?3, 'LIABILITY')",
-            params![company_id, creditor_group, name],
-        )?;
-        let account_id = conn.last_insert_rowid();
-        conn.execute(
-            "INSERT INTO party_accounts (company_id, party_id, account_id, role)
-             VALUES (?1, ?2, ?3, 'CREDITOR')",
-            params![company_id, party_id, account_id],
-        )?;
+    let (move_debtor, move_creditor) = match group {
+        PartyGroupChange::Keep => (false, false),
+        PartyGroupChange::ResetToDefault => (true, true),
+        PartyGroupChange::MoveTo(_) => match primary_party_role(is_customer) {
+            PartyLedgerRole::Debtor => (true, false),
+            PartyLedgerRole::Creditor => (false, true),
+        },
+    };
+
+    if is_customer {
+        match existing.debtor {
+            None => {
+                conn.execute(
+                    "INSERT INTO accounts (company_id, group_id, name, type)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![company_id, debtor_group, party_name, debtor_nature],
+                )?;
+                let account_id = conn.last_insert_rowid();
+                conn.execute(
+                    "INSERT INTO party_accounts (company_id, party_id, account_id, role)
+                     VALUES (?1, ?2, ?3, 'DEBTOR')",
+                    params![company_id, party_id, account_id],
+                )?;
+            }
+            Some(account_id) if move_debtor => {
+                move_party_account(
+                    conn,
+                    company_id,
+                    account_id,
+                    debtor_group,
+                    &debtor_nature,
+                )?;
+            }
+            Some(_) => {}
+        }
+    }
+
+    if is_supplier {
+        match existing.creditor {
+            None => {
+                let name = if is_customer {
+                    format!("{party_name} (Creditor)")
+                } else {
+                    party_name.to_string()
+                };
+                conn.execute(
+                    "INSERT INTO accounts (company_id, group_id, name, type)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![company_id, creditor_group, name, creditor_nature],
+                )?;
+                let account_id = conn.last_insert_rowid();
+                conn.execute(
+                    "INSERT INTO party_accounts (company_id, party_id, account_id, role)
+                     VALUES (?1, ?2, ?3, 'CREDITOR')",
+                    params![company_id, party_id, account_id],
+                )?;
+            }
+            Some(account_id) if move_creditor => {
+                move_party_account(
+                    conn,
+                    company_id,
+                    account_id,
+                    creditor_group,
+                    &creditor_nature,
+                )?;
+            }
+            Some(_) => {}
+        }
     }
 
     Ok(())

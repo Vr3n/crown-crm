@@ -22,6 +22,7 @@ pub mod codes {
     pub const ACCOUNT_NOT_POSTABLE: &str = "ACCOUNT_NOT_POSTABLE";
     pub const CROSS_COMPANY_REFERENCE: &str = "CROSS_COMPANY_REFERENCE";
     pub const PARTY_NOT_ALLOWED: &str = "PARTY_NOT_ALLOWED";
+    pub const PARTY_GROUP_MISMATCH: &str = "PARTY_GROUP_MISMATCH";
     pub const PERIOD_LOCKED: &str = "PERIOD_LOCKED";
     pub const INVALID_LINE_VALUE: &str = "INVALID_LINE_VALUE";
     pub const ROUND_OFF_TOO_LARGE: &str = "ROUND_OFF_TOO_LARGE";

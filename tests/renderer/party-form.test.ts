@@ -98,6 +98,21 @@ describe('party payload', () => {
     expect(input.phone).toBeNull()
   })
 
+  it('sends the chosen ledger group and omits the default', () => {
+    const grouped = partyFormToInput({
+      ...blankPartyForm(),
+      name: 'Sharma Traders',
+      groupId: '12'
+    })
+    expect(grouped.groupId).toBe(12)
+
+    const defaulted = partyFormToInput({
+      ...blankPartyForm(),
+      name: 'Sharma Traders'
+    })
+    expect(defaulted.groupId).toBeUndefined()
+  })
+
   it('treats blank money as zero', () => {
     expect(toMinor('')).toBe(0)
     expect(toMinor('₹1,000')).toBe(100000)
