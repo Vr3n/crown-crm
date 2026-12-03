@@ -1,0 +1,1594 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The rate has a date - GST 2027 integration for Crown Books</title>
+<style>
+  :root{
+    --paper:#F5F2EA;
+    --sheet:#FBF9F4;
+    --ink:#12171C;
+    --ink-2:#3E474F;
+    --ink-3:#6E7780;
+    --rule:#DAD3C4;
+    --rule-2:#C3BAA8;
+    --accent:#1B4C68;
+    --accent-soft:#E3EBEF;
+    --brick:#8C3B2A;
+    --brick-soft:#F2E5E0;
+    --ok:#2E6B4E;
+    --ok-soft:#E2EDE7;
+    --warn:#9A6B18;
+    --warn-soft:#F3EBD9;
+    --night:#101820;
+    --sans:"Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif;
+    --mono:ui-monospace,"SF Mono","Cascadia Mono",Consolas,monospace;
+    --serif:Georgia,"Times New Roman",serif;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0;background:#0A0C0F;overflow:hidden;font-family:var(--sans);color:var(--ink);-webkit-font-smoothing:antialiased}
+  #stage{position:absolute;left:50%;top:50%;width:1600px;height:900px;transform-origin:center center;background:var(--paper);box-shadow:0 30px 90px rgba(0,0,0,.5);overflow:hidden}
+  .progress{position:absolute;left:0;top:0;height:3px;width:0;background:var(--accent);z-index:40;transition:width .35s cubic-bezier(.2,.8,.2,1)}
+  .brandbar{position:absolute;left:72px;right:72px;top:22px;display:flex;justify-content:space-between;align-items:center;font-size:10px;letter-spacing:.18em;text-transform:uppercase;color:var(--ink-3);z-index:35;pointer-events:none}
+  .brandbar b{font-weight:600;color:var(--ink-2);letter-spacing:.14em}
+  .foot{position:absolute;left:72px;right:72px;bottom:18px;display:flex;justify-content:space-between;align-items:flex-end;font-size:10px;color:var(--ink-3);z-index:35;pointer-events:none;gap:36px;border-top:1px solid var(--rule);padding-top:7px}
+  .slide.dark .foot{border-top-color:#2B353D}
+  .foot .src{max-width:1180px;line-height:1.35}
+  .foot .pg{font-family:var(--mono);letter-spacing:.06em;white-space:nowrap}
+
+  .slide{position:absolute;inset:0;padding:74px 72px 50px;display:none;flex-direction:column;background:var(--paper)}
+  .slide.on{display:flex}
+  .slide.dark{background:var(--night);color:#EDE9DF}
+  .slide.dark .kicker{color:#8E9AA3}
+  .slide.dark .foot{color:#7C8890}
+  .slide.dark .rule{background:#2B353D}
+
+  .kicker{font-size:10px;letter-spacing:.2em;text-transform:uppercase;color:var(--ink-3);font-weight:600;margin-bottom:8px;display:flex;align-items:center;gap:10px}
+  .kicker .num{font-family:var(--mono);letter-spacing:0;color:var(--accent)}
+  .slide.dark .kicker .num{color:#8FB4C8}
+
+  h1.action{font-size:37px;line-height:1.12;letter-spacing:-.022em;font-weight:700;margin:0;max-width:1380px}
+  h1.action em{font-style:italic;font-family:var(--serif);font-weight:400;letter-spacing:-.01em}
+  h1.big{font-size:56px;line-height:1.02;letter-spacing:-.04em;font-weight:700;margin:0 0 14px;max-width:1200px}
+  h1.big em{font-style:italic;font-family:var(--serif);font-weight:400}
+  .rule{height:1px;background:var(--rule-2);margin:14px 0 18px;flex:none}
+
+  .body{flex:1;min-height:0;display:flex;flex-direction:column;gap:13px}
+  .cols{display:grid;gap:24px;min-height:0;align-items:start}
+  .c2{grid-template-columns:1fr 1fr}
+  .c3{grid-template-columns:repeat(3,1fr)}
+  .c2a{grid-template-columns:1.3fr .9fr}
+  .c2b{grid-template-columns:.9fr 1.3fr}
+  .stack{display:flex;flex-direction:column;gap:12px;min-width:0}
+  .row{display:flex;align-items:center;gap:12px}
+  .between{display:flex;justify-content:space-between;align-items:center;gap:16px}
+
+  p.lead{font-size:15.5px;line-height:1.5;color:var(--ink-2);margin:0;max-width:96ch}
+  p.note{font-size:11.5px;line-height:1.45;color:var(--ink-3);margin:0}
+  .small{font-size:12px;line-height:1.45;color:var(--ink-3)}
+  .tiny{font-size:10px;line-height:1.4;color:var(--ink-3)}
+  .strong{font-weight:600}
+  .mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+
+  .panel{border:1px solid var(--rule);background:var(--sheet);padding:15px 17px;min-width:0}
+  .panel.tint{background:var(--accent-soft);border-color:#C6D6DF}
+  .panel.brick{background:var(--brick-soft);border-color:#E1CBC4}
+  .panel.ok{background:var(--ok-soft);border-color:#C8DBCF}
+  .panel.warn{background:var(--warn-soft);border-color:#E4D6B8}
+  .panel.flat{background:transparent}
+  .panel.dark{background:var(--night);color:#EDE9DF;border-color:#2B353D}
+  .panel h3{margin:0 0 7px;font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--ink-3);font-weight:600}
+  .panel h2{margin:0 0 7px;font-size:16px;line-height:1.28;letter-spacing:-.01em;font-weight:600}
+  .panel p{margin:0 0 7px;font-size:13.2px;line-height:1.48;color:var(--ink-2)}
+  .panel p:last-child{margin-bottom:0}
+  .panel ul{margin:6px 0 0;padding-left:16px}
+  .panel li{font-size:12.4px;line-height:1.45;color:var(--ink-2);margin:3px 0}
+  .panel li strong{color:var(--ink)}
+
+  .quote{font-family:var(--serif);font-style:italic;font-size:19px;line-height:1.4;color:var(--ink-2)}
+  .kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:20px}
+  .kpi .v{font-family:var(--mono);font-size:30px;line-height:1;letter-spacing:-.03em;font-weight:600}
+  .kpi .l{font-size:10.5px;letter-spacing:.06em;color:var(--ink-3);margin-top:7px;line-height:1.3}
+  .kpi .sub{font-size:11px;color:var(--ink-2);margin-top:5px;line-height:1.35}
+
+  table{width:100%;border-collapse:collapse;font-size:13px;line-height:1.35}
+  th{text-align:left;font-size:9px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-3);font-weight:600;padding:0 8px 6px 0;border-bottom:1px solid var(--rule-2);vertical-align:bottom}
+  td{padding:7px 8px 7px 0;border-bottom:1px solid var(--rule);vertical-align:top;line-height:1.38}
+  th + th,td + td{padding-left:8px}
+  tr:last-child td{border-bottom:none}
+  td.num,th.num{text-align:right;font-family:var(--mono);font-variant-numeric:tabular-nums;padding-right:0;white-space:nowrap}
+  tr.total td{font-weight:600;border-top:1px solid var(--ink);border-bottom:none;padding-top:6px}
+  th:last-child,td:last-child{padding-right:0}
+
+  .tag{display:inline-block;font-size:8.5px;letter-spacing:.1em;text-transform:uppercase;padding:2px 6px;border:1px solid var(--rule-2);color:var(--ink-3);font-weight:600;background:transparent;white-space:nowrap}
+  .tag.b{border-color:#C9D7DE;color:var(--accent);background:#EDF2F5}
+  .tag.r{border-color:#DEC7BF;color:var(--brick);background:#F7EEEA}
+  .tag.g{border-color:#C6D8CD;color:var(--ok);background:#EDF4F0}
+  .tag.y{border-color:#E0D0AE;color:var(--warn);background:#F7F1E2}
+  .tag.solid{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+
+  .flow{display:flex;align-items:stretch;gap:0}
+  .flow .step{flex:1;border:1px solid var(--rule);background:var(--sheet);padding:11px 13px;position:relative;min-width:0}
+  .flow .step + .step{border-left:none}
+  .flow .step .n{font-family:var(--mono);font-size:9px;color:var(--accent);letter-spacing:.08em}
+  .flow .step .t{font-size:12px;font-weight:600;margin-top:3px;line-height:1.28}
+  .flow .step .d{font-size:10.5px;color:var(--ink-3);margin-top:4px;line-height:1.35}
+
+  .timeline{display:grid;grid-template-columns:repeat(5,1fr);gap:0;border-top:1px solid var(--ink);padding-top:0;margin-top:6px}
+  .tl{position:relative;padding:34px 12px 0 0;min-width:0;display:flex;flex-direction:column}
+  .tl .tagrow{margin-top:auto;padding-top:6px}
+  .tl::before{content:"";position:absolute;left:0;top:-5px;width:9px;height:9px;background:var(--accent);border:1px solid var(--paper);box-shadow:0 0 0 1px var(--accent)}
+  .tl.past::before{background:var(--ink)}
+  .tl.past{color:var(--ink-2)}
+  .tl.future::before{background:var(--paper);box-shadow:0 0 0 1px var(--accent)}
+  .tl .d{font-family:var(--mono);font-size:11px;letter-spacing:.02em;color:var(--accent)}
+  .tl.past .d{color:var(--ink)}
+  .tl .t{font-size:13px;font-weight:600;line-height:1.28;margin:4px 0 3px}
+  .tl .x{font-size:11.2px;line-height:1.38;color:var(--ink-3)}
+
+  .rate-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:1px;background:var(--rule-2);border:1px solid var(--rule-2)}
+  .rate{background:var(--sheet);padding:12px 13px;min-width:0}
+  .rate .p{font-family:var(--mono);font-size:30px;line-height:1;letter-spacing:-.04em;font-weight:600}
+  .rate .s{font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-3);margin:5px 0 6px}
+  .rate p{font-size:11.2px;line-height:1.4;color:var(--ink-2);margin:0}
+  .rate.brick .p{color:var(--brick)}
+  .rate.accent .p{color:var(--accent)}
+  .rate.ok .p{color:var(--ok)}
+
+  .pkg-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+  .pkg{border-top:3px solid var(--accent);background:var(--sheet);border-left:1px solid var(--rule);border-right:1px solid var(--rule);border-bottom:1px solid var(--rule);padding:13px 14px;min-width:0}
+  .pkg.now{border-top-color:var(--ok)}
+  .pkg.next{border-top-color:var(--accent)}
+  .pkg.later{border-top-color:var(--warn)}
+  .pkg .d{font-family:var(--mono);font-size:12px;letter-spacing:.02em}
+  .pkg .s{font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-3);margin:3px 0 8px}
+  .pkg ul{margin:0;padding-left:15px}
+  .pkg li{font-size:11.8px;line-height:1.42;color:var(--ink-2);margin:3px 0}
+  .pkg li strong{color:var(--ink)}
+
+  .layer{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;align-items:stretch}
+  .layer .box{border:1px solid var(--rule-2);background:var(--sheet);padding:12px 14px;min-width:0;position:relative}
+  .layer .box h4{font-size:13px;margin:0 0 4px;line-height:1.2}
+  .layer .box p{font-size:10.8px;line-height:1.42;color:var(--ink-3);margin:0}
+  .layer .box .n{font-family:var(--mono);font-size:9px;color:var(--accent);letter-spacing:.08em}
+  .layer .arrow{display:flex;align-items:center;justify-content:center;font-family:var(--mono);color:var(--accent);font-size:16px}
+
+  .erd{display:grid;grid-template-columns:1.1fr 1fr 1.1fr;gap:10px;align-items:start}
+  .tbl{border:1px solid var(--rule-2);background:var(--sheet);min-width:0}
+  .tbl .h{background:var(--ink);color:var(--paper);padding:5px 8px;font-family:var(--mono);font-size:9.5px;letter-spacing:.04em;display:flex;justify-content:space-between;gap:8px}
+  .tbl .h span{color:#AEB7BE}
+  .tbl .f{padding:4px 8px;font-family:var(--mono);font-size:9.2px;line-height:1.42;border-bottom:1px solid #EEE8DB;color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .tbl .f:last-child{border-bottom:0}
+  .tbl .f.new{background:rgba(27,76,104,.07);color:var(--accent)}
+  .tbl .f.key{font-weight:600;color:var(--ink)}
+
+  .algo{display:grid;grid-template-columns:repeat(5,1fr);gap:0;border:1px solid var(--rule-2)}
+  .algo .a{padding:10px 11px;border-right:1px solid var(--rule);background:var(--sheet);min-width:0}
+  .algo .a:last-child{border-right:0}
+  .algo .a .n{font-family:var(--mono);font-size:9px;color:var(--accent)}
+  .algo .a .t{font-size:11.5px;font-weight:600;line-height:1.25;margin:3px 0 3px}
+  .algo .a .d{font-size:10px;line-height:1.35;color:var(--ink-3)}
+
+  .seal{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+  .seal .s{border:1px solid var(--rule);background:var(--sheet);padding:9px 10px;min-width:0}
+  .seal .s .k{font-family:var(--mono);font-size:8px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-3)}
+  .seal .s .v{font-size:11px;line-height:1.35;margin-top:4px;font-weight:600}
+
+  .surfaces{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+  .surface{border:1px solid var(--rule);background:var(--sheet);padding:10px 11px;min-width:0}
+  .surface .t{font-size:11.5px;font-weight:600;line-height:1.2;margin-bottom:4px}
+  .surface .n{font-size:10.4px;line-height:1.38;color:var(--ink-3)}
+  .surface .n b{color:var(--ink-2);font-weight:600}
+
+  .invoice{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start}
+  .doc{border:1px solid var(--rule-2);background:#FFFDF7;padding:12px 14px;min-width:0}
+  .doc .dh{display:flex;justify-content:space-between;gap:12px;border-bottom:1px solid var(--ink);padding-bottom:6px;margin-bottom:7px}
+  .doc .dh .t{font-family:var(--mono);font-size:9px;letter-spacing:.1em;text-transform:uppercase;font-weight:600}
+  .doc .dh .m{font-family:var(--mono);font-size:8px;color:var(--ink-3);text-align:right;line-height:1.45}
+  .doc table{font-size:10.8px}
+  .doc th{font-size:7.5px;padding-bottom:4px}
+  .doc td{padding:4px 5px 4px 0}
+  .doc .tot td{font-family:var(--mono);font-size:9.5px}
+  .doc .stamp{font-family:var(--mono);font-size:7.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--brick);border:1px solid var(--brick);padding:2px 4px;display:inline-block;margin-top:6px}
+  .doc.after{border-color:#C6D6DF;background:#F7FAFB}
+
+  .matrix{display:grid;grid-template-columns:130px repeat(4,1fr);gap:5px;font-size:9px;line-height:1.3}
+  .matrix .h{font-family:var(--mono);font-size:8px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3);padding:3px 4px;text-align:center;border-bottom:1px solid var(--rule-2)}
+  .matrix .rh{font-family:var(--mono);font-size:8.5px;color:var(--ink-2);padding:5px 4px;border-bottom:1px solid var(--rule);white-space:nowrap}
+  .matrix .c{border:1px solid var(--rule);padding:4px 4px;min-height:26px;color:var(--ink-2);background:var(--sheet)}
+  .matrix .c b{color:var(--ink);font-weight:600}
+  .matrix .c.hot{background:var(--warn-soft);border-color:#E4D6B8}
+  .matrix .c.cool{background:var(--accent-soft);border-color:#C6D6DF}
+
+  .gantt{display:grid;grid-template-columns:150px repeat(6,1fr);gap:4px;align-items:center}
+  .gantt .h{font-family:var(--mono);font-size:8px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3);text-align:center;border-left:1px solid var(--rule);padding:2px 0 4px}
+  .gantt .rl{font-size:10px;font-weight:600;line-height:1.2;padding-right:8px}
+  .gantt .rl span{display:block;font-weight:400;font-size:8.5px;color:var(--ink-3);letter-spacing:.04em}
+  .gantt .bar{height:16px;background:var(--accent);position:relative}
+  .gantt .bar.rust{background:var(--brick)}
+  .gantt .bar.ok{background:var(--ok)}
+  .gantt .bar.warn{background:var(--warn)}
+  .gantt .bar span{position:absolute;left:4px;top:1px;font-family:var(--mono);font-size:7px;color:#fff;letter-spacing:.04em;white-space:nowrap}
+
+  .gantt-table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:10px}
+  .gantt-table th{font-family:var(--mono);font-size:8px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3);text-align:center;border-left:1px solid var(--rule);padding:2px 4px 5px;font-weight:600}
+  .gantt-table th:first-child{text-align:left;border-left:0;padding-left:0}
+  .gantt-table td{border-left:1px solid var(--rule);padding:3px 0;height:23px;vertical-align:middle}
+  .gantt-table td:first-child{border-left:0;padding:2px 10px 2px 0;font-size:10px;font-weight:600;line-height:1.2}
+  .gantt-table td:first-child span{display:block;font-weight:400;font-size:8.5px;color:var(--ink-3)}
+  .gantt-table .bar{height:15px;background:var(--accent);margin:0 2px;overflow:hidden}
+  .gantt-table .bar.rust{background:var(--brick)}
+  .gantt-table .bar.ok{background:var(--ok)}
+  .gantt-table .bar.warn{background:var(--warn)}
+  .gantt-table .bar span{display:block;font-family:var(--mono);font-size:7px;line-height:15px;color:#fff;letter-spacing:.03em;white-space:nowrap;padding-left:3px}
+
+  .sources{font-size:10px;line-height:1.35}
+  .sources th{font-size:8px;padding-bottom:5px}
+  .sources td{padding:6px 6px 6px 0;border-bottom:1px solid var(--rule)}
+  .sources .u{font-family:var(--mono);font-size:8.2px;word-break:break-all;color:var(--accent)}
+
+  .nav{position:fixed;right:16px;top:50%;transform:translateY(-50%);display:flex;flex-direction:column;gap:8px;z-index:60}
+  .nav button{width:34px;height:34px;background:rgba(18,23,28,.55);border:1px solid rgba(255,255,255,.18);color:#EDE9DF;font-size:12px;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:background .2s,color .2s,border-color .2s}
+  .nav button:hover,.nav button:focus-visible{background:rgba(18,23,28,.9);color:#fff;border-color:rgba(255,255,255,.5);outline:none}
+  .agenda{position:fixed;inset:0;background:rgba(10,12,15,.96);z-index:80;display:none;padding:48px 68px;color:#EDE9DF;overflow:auto}
+  .agenda.on{display:block}
+  .agenda h2{margin:0 0 20px;font-size:11px;letter-spacing:.2em;text-transform:uppercase;color:#8E9AA3;font-weight:600}
+  .agenda .g{display:grid;grid-template-columns:repeat(3,1fr);gap:8px 30px}
+  .agenda button{background:none;border:none;border-bottom:1px solid rgba(255,255,255,.12);color:#DCD6C8;text-align:left;padding:8px 0;font-size:12px;cursor:pointer;display:flex;gap:10px;font-family:var(--sans)}
+  .agenda button:hover{color:#fff;border-color:#fff}
+  .agenda button i{font-style:normal;font-family:var(--mono);font-size:9px;color:#7C8890;min-width:20px;padding-top:2px}
+  .agenda .hint{margin-top:22px;font-size:10px;color:#6F7A82;letter-spacing:.08em}
+
+  .js .slide.on [data-an]{animation:rise .55s cubic-bezier(.2,.8,.2,1) both;animation-delay:var(--d,0s)}
+  @keyframes rise{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+  @media (prefers-reduced-motion: reduce){
+    html{scroll-behavior:auto}
+    *,*::before,*::after{animation:none!important;transition:none!important}
+    .js .slide.on [data-an]{opacity:1;transform:none}
+  }
+  @media print{
+    html,body{overflow:visible;background:#fff;height:auto}
+    #stage{position:static;width:auto;height:auto;transform:none!important;box-shadow:none;overflow:visible}
+    .slide{position:static;display:flex!important;page-break-after:always;min-height:900px}
+    .nav,.agenda,.progress{display:none!important}
+    .js .slide.on [data-an]{opacity:1;transform:none;animation:none}
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div class="progress" id="progress"></div>
+  <div class="brandbar"><b>Crown Books</b><span id="sectionLabel">GST 2027 integration</span></div>
+
+  <!-- 1 COVER -->
+  <section class="slide dark on" data-title="Cover" data-section="Opening">
+    <div style="flex:1;display:grid;grid-template-columns:1.22fr .78fr;gap:54px;align-items:center">
+      <div>
+        <div class="kicker" data-an style="--d:.05s"><span class="num">01</span> GST 2027 integration / 03 December 2026</div>
+        <h1 class="big" data-an style="--d:.1s;font-size:76px;line-height:1.02;color:#EDE9DF">The rate<br>has a <em>date.</em></h1>
+        <p data-an style="--d:.18s;font-family:var(--serif);font-style:italic;font-size:21px;line-height:1.42;color:#C9C2B4;max-width:34ch;margin:0 0 26px">GST 2.0 changed the numbers. The 2026-27 package changes the paperwork. Crown Books must resolve both by date, not by default.</p>
+        <div data-an style="--d:.26s;display:grid;grid-template-columns:repeat(3,1fr);gap:20px;border-top:1px solid #2B353D;padding-top:14px;max-width:760px">
+          <div><div class="mono" style="font-size:20px;color:#EDE9DF">22 Sep 2025</div><div class="tiny" style="color:#8E9AA3;margin-top:4px">GST 2.0 rates in force</div></div>
+          <div><div class="mono" style="font-size:20px;color:#EDE9DF">1 Jan 2027</div><div class="tiny" style="color:#8E9AA3;margin-top:4px">e-invoice scope widens</div></div>
+          <div><div class="mono" style="font-size:20px;color:#EDE9DF">1 Apr 2027</div><div class="tiny" style="color:#8E9AA3;margin-top:4px">returns and ITC move</div></div>
+        </div>
+      </div>
+      <div data-an style="--d:.3s;border-left:1px solid #2B353D;padding-left:30px">
+        <svg viewBox="0 0 330 430" width="100%" height="430" aria-label="A dated tax invoice with four effective dates">
+          <rect x="10" y="8" width="286" height="380" fill="#151F27" stroke="#33404A"/>
+          <rect x="28" y="26" width="250" height="1" fill="#EDE9DF"/>
+          <text x="28" y="48" font-family="ui-monospace,Consolas,monospace" font-size="10" fill="#8E9AA3">TAX INVOICE</text>
+          <text x="230" y="48" font-family="ui-monospace,Consolas,monospace" font-size="10" fill="#8C3B2A">ORIGINAL</text>
+          <g font-family="ui-monospace,Consolas,monospace" font-size="9" fill="#C9C2B4">
+            <text x="28" y="76">INV/2026-27/0412</text>
+            <text x="196" y="76">12 OCT 2026</text>
+            <text x="28" y="96">M/s Deccan Hardware Co.</text>
+            <text x="28" y="112">GSTIN 27AABCU9603R1ZM</text>
+          </g>
+          <g stroke="#33404A"><line x1="28" y1="128" x2="278" y2="128"/><line x1="28" y1="156" x2="278" y2="156"/><line x1="28" y1="184" x2="278" y2="184"/><line x1="28" y1="212" x2="278" y2="212"/><line x1="28" y1="240" x2="278" y2="240"/></g>
+          <g font-family="ui-monospace,Consolas,monospace" font-size="9" fill="#C9C2B4">
+            <text x="28" y="148">2 x Split AC 1.5T</text><text x="236" y="148">70,000</text>
+            <text x="28" y="176">Taxable value</text><text x="238" y="176">70,000</text>
+            <text x="28" y="204">CGST 9%</text><text x="244" y="204">6,300</text>
+            <text x="28" y="232">SGST 9%</text><text x="244" y="232">6,300</text>
+          </g>
+          <rect x="28" y="250" width="250" height="38" fill="#0F171E" stroke="#33404A"/>
+          <text x="28" y="266" font-family="ui-monospace,Consolas,monospace" font-size="9" fill="#8E9AA3">TOTAL</text>
+          <text x="226" y="266" font-family="ui-monospace,Consolas,monospace" font-size="12" fill="#EDE9DF">82,600</text>
+          <text x="28" y="280" font-family="ui-monospace,Consolas,monospace" font-size="8" fill="#8E9AA3">rate version v2025-09-22 / line 1</text>
+          <rect x="196" y="306" width="82" height="30" fill="none" stroke="#8C3B2A" transform="rotate(-4 237 321)"/>
+          <text x="207" y="326" font-family="ui-monospace,Consolas,monospace" font-size="9" fill="#8C3B2A" transform="rotate(-4 237 321)">DATED</text>
+          <g font-family="ui-monospace,Consolas,monospace" font-size="8" fill="#8E9AA3">
+            <text x="28" y="352">22.09.2025  rates v1</text>
+            <text x="28" y="366">01.02.2026  tobacco v2</text>
+            <text x="28" y="380">01.01.2027  IRN v3</text>
+          </g>
+          <rect x="10" y="404" width="286" height="1" fill="#EDE9DF"/>
+          <text x="10" y="424" font-family="ui-monospace,Consolas,monospace" font-size="8" fill="#EDE9DF">EVERY BILL KEEPS THE LAW IT WAS BORN UNDER</text>
+        </svg>
+      </div>
+    </div>
+    <div class="foot"><span class="src">Prepared for stakeholders, 3 December 2026. Synthetic amounts. One new deck, no application code changed.</span><span class="pg">01</span></div>
+  </section>
+
+  <!-- 2 EXEC SUMMARY -->
+  <section class="slide" data-title="Executive summary" data-section="The ask">
+    <div class="kicker" data-an><span class="num">02</span> Executive summary</div>
+    <h1 class="action" data-an style="--d:.05s">We are one field away from a <em>bad bill.</em></h1>
+    <div class="rule" data-an style="--d:.08s"></div>
+    <div class="body" style="justify-content:space-between">
+      <div class="cols c2a">
+        <div class="panel" data-an style="--d:.12s">
+          <h3>What the repository shows</h3>
+          <table>
+            <tr><td style="width:44px"><span class="mono" style="font-size:20px">1</span></td><td><strong>The item rate is a free number.</strong> The form accepts any 0 to 50 percent value. The tax-rate master is a separate settings list, not the source the item form reads.</td></tr>
+            <tr><td><span class="mono" style="font-size:20px">2</span></td><td><strong>A credit note has no structured parent.</strong> <span class="mono">reference_no</span> is free text. There is no reason code, no original invoice link and no ITC reversal evidence.</td></tr>
+            <tr><td><span class="mono" style="font-size:20px">3</span></td><td><strong>There is no IRP or IMS record.</strong> No IRN, QR, GSTR-1 working paper, GSTR-2B or IMS table exists in the schema or the code.</td></tr>
+          </table>
+        </div>
+        <div class="stack">
+          <div class="panel" data-an style="--d:.16s">
+            <h3>The ask</h3>
+            <div class="kpi" style="margin:4px 0 9px"><div class="v" style="font-size:34px">6 weeks</div><div class="l">Phase 0 schema, Phase 1 resolver, Phase 2 pilot</div></div>
+            <ul>
+              <li>Approve the additive schema and the <span class="mono">gst.rate_versions</span> flag.</li>
+              <li>Nominate one company and its CA for the pilot.</li>
+              <li>Freeze the item master on 18 December 2026 for the dry run.</li>
+            </ul>
+          </div>
+          <div class="panel brick" data-an style="--d:.22s">
+            <p style="font-size:12.5px;color:var(--ink)"><span class="strong">The cost of waiting:</span> for a covered trader, the 1 January 2027 e-invoice change hits the purchase side. A self-invoice without an IRN is not a valid tax invoice, and the input credit is exposed.</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="cols c2">
+        <div class="panel tint" data-an style="--d:.26s">
+          <h3>The smallest change that meets the date</h3>
+          <p style="font-size:13.5px;color:var(--ink)">Make the rate a dated, versioned fact. Resolve it by document date, HSN, state and scheme. Seal the answer on the line. Link every credit note to its invoice. Add IRN and IMS records as additive tables.</p>
+        </div>
+        <div class="panel" data-an style="--d:.3s">
+          <h3>What we are not doing</h3>
+          <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;font-size:11.3px;line-height:1.4">
+            <div><span class="strong">No rewrite.</span> The ledger and posting engine stay.</div>
+            <div><span class="strong">No rate guessing.</span> Unmapped items go to review.</div>
+            <div><span class="strong">No history edits.</span> Posted bills are sealed.</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="flow" data-an style="--d:.34s">
+        <div class="step"><div class="n">03 DEC</div><div class="t">Approve</div><div class="d">Schema and flag.</div></div>
+        <div class="step"><div class="n">15 DEC</div><div class="t">Nominate</div><div class="d">Pilot company and CA.</div></div>
+        <div class="step"><div class="n">18 DEC</div><div class="t">Freeze</div><div class="d">Item master snapshot.</div></div>
+        <div class="step"><div class="n">05 JAN</div><div class="t">Dry run</div><div class="d">All items, all open docs.</div></div>
+        <div class="step"><div class="n">19 JAN</div><div class="t">Cut over</div><div class="d">Flag on, support open.</div></div>
+      </div>
+
+      <div data-an style="--d:.4s;border-top:1px solid var(--ink);padding-top:9px;display:flex;justify-content:space-between;gap:36px">
+        <div style="font-size:12px;line-height:1.4;max-width:78ch"><span class="strong">The one sentence:</span> the next GST change is not a rate to add. It is a date to resolve, a document to link and a return to reconcile.</div>
+        <div class="mono" style="font-size:10px;color:var(--brick);white-space:nowrap">APPROVE PHASE 0-2</div>
+      </div>
+    </div>
+    <div class="foot"><span class="src">Source: repository review of docs/01, docs/02, docs/04, docs/13 and docs/21; 56th and 57th Council releases; Finance Act 2026.</span><span class="pg">02</span></div>
+  </section>
+
+  <!-- 3 TIMELINE -->
+  <section class="slide" data-title="Five dates" data-section="What changes">
+    <div class="kicker" data-an><span class="num">03</span> What changes, and when</div>
+    <h1 class="action" data-an style="--d:.05s">Five dates frame the whole <em>change.</em></h1>
+    <div class="rule" data-an style="--d:.08s"></div>
+    <div class="body" style="justify-content:space-between">
+      <div class="timeline" data-an style="--d:.12s">
+        <div class="tl past">
+          <div class="d">22 Sep 2025</div><div class="tiny" style="color:var(--ink-3);margin-top:1px">FY 2025-26</div>
+          <div class="t">GST 2.0 rates</div>
+          <div class="x">0 / 5 / 18 / 40. 12 and 28 stop being defaults. Zero list, 40 percent demerit rate, services repriced.</div>
+          <div class="tagrow"><span class="tag solid">In force</span></div>
+        </div>
+        <div class="tl past">
+          <div class="d">1 Feb 2026</div><div class="tiny" style="color:var(--ink-3);margin-top:1px">FY 2025-26</div>
+          <div class="t">Tobacco moves</div>
+          <div class="x">Pan masala, cigarettes and most tobacco to 40 percent. Bidis to 18 percent. Cess nil. RSP valuation. Beverages reclassified 1 May 2026.</div>
+          <div class="tagrow"><span class="tag solid">In force</span></div>
+        </div>
+        <div class="tl past">
+          <div class="d">1 Nov 2026</div><div class="tiny" style="color:var(--ink-3);margin-top:1px">FY 2026-27</div>
+          <div class="t">Paperwork changes</div>
+          <div class="x">Post-supply discount credit notes. Scrap RCM and 2 percent TDS. Registration and refund rules. No general rate change.</div>
+          <div class="tagrow"><span class="tag solid">In force</span></div>
+        </div>
+        <div class="tl future">
+          <div class="d">1 Jan 2027</div><div class="tiny" style="color:var(--ink-3);margin-top:1px">FY 2026-27</div>
+          <div class="t">E-invoice widens</div>
+          <div class="x">Self-invoices for RCM purchases from unregistered persons and imports of services need an IRN. AATO above 5 crore.</div>
+          <div class="tagrow"><span class="tag b">Notified, future</span></div>
+        </div>
+        <div class="tl future">
+          <div class="d">1 Apr 2027</div><div class="tiny" style="color:var(--ink-3);margin-top:1px">FY 2027-28</div>
+          <div class="t">Returns and ITC</div>
+          <div class="x">System-based registration suspension and revocation. Rule 86A blocking. Capital goods in refunds. Return mechanism still proposed.</div>
+          <div class="tagrow"><span class="tag y">Mixed</span></div>
+        </div>
+      </div>
+
+      <div class="cols c3" style="margin-top:4px">
+        <div class="panel ok" data-an style="--d:.2s">
+          <h3>In force now</h3>
+          <p>GST 2.0 rates, the tobacco transition, the 1 November 2026 credit-note rule, scrap RCM and TDS, and the CGST Amendment Rules 2026.</p>
+        </div>
+        <div class="panel tint" data-an style="--d:.25s">
+          <h3>Notified for a future date</h3>
+          <p>1 January 2027 e-invoice scope. 1 April 2027 registration automation, rule 86A procedure and capital goods refunds.</p>
+        </div>
+        <div class="panel warn" data-an style="--d:.3s">
+          <h3>Proposed, not law</h3>
+          <p>April 2027 return correction. Section 17(5) ITC relaxation. Arrest omission, prosecution threshold, SCN threshold, e-way bill interception. Finance Bill 2027 is the likely vehicle.</p>
+        </div>
+      </div>
+
+      <div class="cols c3" data-an style="--d:.34s">
+        <div class="panel flat" style="border-top:1px solid var(--rule-2);border-left:0;border-right:0;border-bottom:0;padding:7px 0 0">
+          <h3>What the app stores on 22 Sep 2025</h3>
+          <p>A rate version and its legal basis on every line. The item default is not the answer.</p>
+        </div>
+        <div class="panel flat" style="border-top:1px solid var(--rule-2);border-left:0;border-right:0;border-bottom:0;padding:7px 0 0">
+          <h3>What the app stores on 1 Nov 2026</h3>
+          <p>The parent invoice, the reason and the ITC reversal evidence on every credit note.</p>
+        </div>
+        <div class="panel flat" style="border-top:1px solid var(--rule-2);border-left:0;border-right:0;border-bottom:0;padding:7px 0 0">
+          <h3>What the app stores on 1 Jan 2027</h3>
+          <p>The IRN, acknowledgement and QR payload on every covered self-invoice.</p>
+        </div>
+      </div>
+
+      <div data-an style="--d:.36s;border-top:1px solid var(--ink);padding-top:9px;display:flex;justify-content:space-between;gap:34px">
+        <div style="font-size:12px;line-height:1.42;max-width:84ch"><span class="strong">What is not on the timeline:</span> a general rate change. The 57th Council left 5 / 18 / 40 alone. A trader who sells only goods at 5 and 18 percent, and none of the named entries, has no new general rate to learn in 2027.</div>
+        <div class="mono" style="font-size:10px;color:var(--ink-3);white-space:nowrap">1 GENERAL RATE EVENT</div>
+      </div>
+    </div>
+    <div class="foot"><span class="src">Sources: 56th Council release 3 Sep 2025; 19/2025-CT(R) 31 Dec 2025; 03-07/2026-CT 26-27 Oct 2026; 57th Council release 8 Oct 2026; Finance Act 2026.</span><span class="pg">03</span></div>
+  </section>
+
+  <!-- 4 RATES -->
+  <section class="slide" data-title="Rate map in force" data-section="What changes">
+    <div class="kicker" data-an><span class="num">04</span> GST 2.0 in force</div>
+    <h1 class="action" data-an style="--d:.05s">The rate map is simpler. The <em>exceptions</em> are not.</h1>
+    <div class="rule" data-an style="--d:.08s"></div>
+    <div class="body" style="justify-content:space-between">
+      <div class="rate-grid" data-an style="--d:.12s">
+        <div class="rate ok"><div class="p">0%</div><div class="s">Exempt</div><p>UHT milk, paneer, Indian breads, 33 life-saving drugs, individual health and life insurance.</p></div>
+        <div class="rate accent"><div class="p">5%</div><div class="s">Merit</div><p>Toothpaste, soap, shampoo, bicycles, packaged food, medicines, tractors, garments up to ₹2,500.</p></div>
+        <div class="rate"><div class="p">18%</div><div class="s">Standard</div><p>ACs, TVs, cement, small cars, motorcycles up to 350 cc, auto parts, dishwashers.</p></div>
+        <div class="rate brick"><div class="p">40%</div><div class="s">Demerit</div><p>Aerated drinks, large cars, motorcycles above 350 cc, pan masala, tobacco, betting and gaming.</p></div>
+      </div>
+
+      <div class="cols c2a" style="margin-top:2px">
+        <div class="panel" data-an style="--d:.18s">
+          <h3>The special tail that survives</h3>
+          <table>
+            <tr><td style="width:90px"><strong>3%</strong></td><td>Gold, silver and jewellery</td><td class="num">0.25%</td><td>Rough diamonds</td></tr>
+            <tr><td><strong>1.5%</strong></td><td>Cut and polished diamonds</td><td class="num">12%</td><td>Specified bricks, with an ITC option</td></tr>
+            <tr><td><strong>28%</strong></td><td>Residual schedule entries</td><td class="num">5%</td><td>Sand lime bricks</td></tr>
+          </table>
+          <p class="note" style="margin-top:6px">12 and 28 percent are no longer default slabs. They survive only for named entries. A simple four-value dropdown cannot express this.</p>
+        </div>
+        <div class="panel" data-an style="--d:.24s">
+          <h3>What did not change</h3>
+          <ul>
+            <li><strong>Place of supply</strong> still decides CGST plus SGST versus IGST. No state or UT invoice change was found in this package.</li>
+            <li><strong>Services keep their SAC codes.</strong> They are 5, 18 or 40 percent, or exempt. There is no general 0 percent service rate.</li>
+            <li><strong>Invoice content</strong> under Rule 46 is the same. E-invoice adds IRN and QR.</li>
+            <li><strong>Section 16(4)</strong> still ends ITC on 30 November after the year.</li>
+            <li><strong>Credit notes</strong> still end on 30 November after the year.</li>
+            <li><strong>Composition, QRMP and e-way bill thresholds</strong> are unchanged.</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="cols c3" data-an style="--d:.28s">
+        <div class="panel flat" style="border-top:1px solid var(--rule-2);border-left:0;border-right:0;border-bottom:0;padding:7px 0 0">
+          <h3>Value condition</h3>
+          <p>Garments and footwear up to ₹2,500 at 5 percent. Above ₹2,500 at 18 percent. The same HSN, two rates.</p>
+        </div>
+        <div class="panel flat" style="border-top:1px solid var(--rule-2);border-left:0;border-right:0;border-bottom:0;padding:7px 0 0">
+          <h3>ITC condition</h3>
+          <p>Bricks at 12 percent with ITC or 6 percent without. Restaurants at 5 percent without ITC; specified premises at 18 percent with ITC.</p>
+        </div>
+        <div class="panel flat" style="border-top:1px solid var(--rule-2);border-left:0;border-right:0;border-bottom:0;padding:7px 0 0">
+          <h3>Use condition</h3>
+          <p>Hotel accommodation up to ₹7,500 per unit per day at 5 percent. Above that at 18 percent with ITC.</p>
+        </div>
+      </div>
+
+      <div class="callout" data-an style="--d:.34s;border-left:3px solid var(--brick);background:var(--brick-soft);padding:9px 12px;font-size:11.5px;line-height:1.45;color:var(--ink-2)">
+        <span class="strong" style="color:var(--ink)">Two categories changed after 22 September 2025:</span> pan masala and most tobacco to 40 percent on 1 February 2026, bidis to 18 percent, cess nil, RSP valuation; specified non-alcoholic beverages were reclassified on 1 May 2026 at 5 and 40 percent. If Crown Books sells neither, this is a supplier-master problem, not an item problem.
+      </div>
+    </div>
+    <div class="foot"><span class="src">Sources: 56th Council release; 09/2025-CT(R) and 10/2025-CT(R) 17 Sep 2025; 19/2025-CT(R) 31 Dec 2025; 01/2026-CT(R) 30 Apr 2026; 03/2025-Compensation Cess (Rate).</span><span class="pg">04</span></div>
+  </section>
+
+  <!-- 5 2026-27 PACKAGE -->
+  <section class="slide" data-title="The 2026-27 package" data-section="What changes">
+    <div class="kicker" data-an><span class="num">05</span> The package that lands this year</div>
+    <h1 class="action" data-an style="--d:.05s">The next change is paperwork, not a new <em>slab.</em></h1>
+    <div class="rule" data-an style="--d:.08s"></div>
+    <div class="body" style="justify-content:space-between">
+      <div class="pkg-grid" data-an style="--d:.12s">
+        <div class="pkg now">
+          <div class="d">1 Nov 2026</div>
+          <div class="s"><span class="tag g">In force</span> <span class="tag">FY 2026-27</span></div>
+          <ul>
+            <li><strong>Credit notes.</strong> Post-supply discount without a prior agreement, if the recipient reverses the attributable ITC.</li>
+            <li><strong>Scrap.</strong> RCM on four waste categories from unregistered suppliers. 2 percent TDS on specified B2B scrap.</li>
+            <li><strong>Registration and refunds.</strong> Rule 14B, new rules 19 to 21, faster refunds.</li>
+            <li><strong>No general rate change.</strong></li>
+          </ul>
+        </div>
+        <div class="pkg next">
+          <div class="d">1 Jan 2027</div>
+          <div class="s"><span class="tag b">Notified, future</span> <span class="tag">FY 2026-27</span></div>
+          <ul>
+            <li><strong>E-invoice scope.</strong> Self-invoices for RCM purchases from unregistered persons and imports of services need an IRN.</li>
+            <li><strong>Who.</strong> Taxpayers already in the net: AATO above ₹5 crore.</li>
+            <li><strong>Schema.</strong> Version 1.2 adds RCMDOM and RCMIMP supply types.</li>
+            <li><strong>Purchase side.</strong> This is the first e-invoice change that hits accounts payable.</li>
+          </ul>
+        </div>
+        <div class="pkg later">
+          <div class="d">1 Apr 2027</div>
+          <div class="s"><span class="tag y">Mixed</span> <span class="tag">FY 2027-28</span></div>
+          <ul>
+            <li><strong>Registration.</strong> System-based suspension and cancellation for non-filing; revocation within 180 days.</li>
+            <li><strong>Rule 86A.</strong> Reasoned blocking order, objection and hearing.</li>
+            <li><strong>Capital goods refunds.</strong> 60-month spread, for ITC from 1 April 2027. The section 54(3) Act amendment is still pending.</li>
+            <li><strong>Returns.</strong> April 2027 correction mechanism is proposed, not notified.</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="cols c2" style="margin-top:2px">
+        <div class="panel" data-an style="--d:.2s">
+          <h3>What the 57th Council did not do</h3>
+          <ul>
+            <li>It did not change 5, 18 or 40 percent.</li>
+            <li>It did not make IMS a new return. GSTR-2B still auto-generates; IMS actions can change it before GSTR-3B.</li>
+            <li>It did not make the April 2027 return mechanism law. That needs a notification and a public consultation.</li>
+            <li>It did not remove section 17(5) blocked credits. That needs an Act amendment.</li>
+            <li>It did not change QRMP, composition, the e-way bill threshold, section 51 TDS or section 52 TCS. The new 2 percent TDS is only for specified scrap.</li>
+          </ul>
+        </div>
+        <div class="panel tint" data-an style="--d:.26s">
+          <h3>Two things that are not invoice changes</h3>
+          <p><strong>GSTAT</strong> is operational. Hearings began on 16 February 2026. It changes the dispute forum, not the bill.</p>
+          <p><strong>The section 128A amnesty</strong> for FY 2017-18 to 2019-20 closed on 30 June 2025. No new amnesty for FY 2026-27 was found.</p>
+        </div>
+      </div>
+
+      <div class="cols c3" data-an style="--d:.32s">
+        <div class="panel flat" style="border-top:1px solid var(--rule-2);border-left:0;border-right:0;border-bottom:0;padding:7px 0 0">
+          <h3>Ship before 1 Nov 2026</h3>
+          <p>Credit note parent, reason and ITC reversal. Scrap RCM flag and 2 percent TDS. This is already late, so it is the first recovery item.</p>
+        </div>
+        <div class="panel flat" style="border-top:1px solid var(--rule-2);border-left:0;border-right:0;border-bottom:0;padding:7px 0 0">
+          <h3>Ship before 1 Jan 2027</h3>
+          <p>IRP submission for RCM self-invoices and imports of services. Idempotency, retry and a pending-IRN print guard.</p>
+        </div>
+        <div class="panel flat" style="border-top:1px solid var(--rule-2);border-left:0;border-right:0;border-bottom:0;padding:7px 0 0">
+          <h3>Ship before 1 Apr 2027</h3>
+          <p>IMS match queue, GSTR-1 and 3B working papers, and a return-period view that splits at every rate-change date.</p>
+        </div>
+      </div>
+
+      <div data-an style="--d:.36s;border-top:1px solid var(--ink);padding-top:9px;display:flex;justify-content:space-between;gap:36px">
+        <div style="font-size:12px;line-height:1.42;max-width:88ch"><span class="strong">The practical read:</span> a small trader whose AATO has never crossed ₹5 crore sees no new e-invoice obligation on 1 January 2027. A trader in the net sees a new purchase workflow, a new IRN failure mode and a new reconciliation queue.</div>
+        <div class="mono" style="font-size:10px;color:var(--brick);white-space:nowrap">1 JAN 2027 IS THE HARD DATE</div>
+      </div>
+    </div>
+    <div class="foot"><span class="src">Sources: 57th Council release 8 Oct 2026; 03-07/2026-CT 26-27 Oct 2026; 04/2026-CT 26 Oct 2026; 05/2026-CT 26 Oct 2026; GSTN Advisory 678 16 Oct 2026.</span><span class="pg">05</span></div>
+  </section>
+
+  <!-- 6 SMALL BUSINESS -->
+  <section class="slide" data-title="What it means for a small trader" data-section="What it means">
+    <div class="kicker" data-an><span class="num">06</span> The small trading business</div>
+    <h1 class="action" data-an style="--d:.05s">Five everyday documents, five new <em>failure modes.</em></h1>
+    <div class="rule" data-an style="--d:.08s"></div>
+    <div class="body">
+      <table data-an style="--d:.12s">
+        <thead><tr><th style="width:12%">Document</th><th style="width:30%">What changes</th><th style="width:28%">What breaks in Crown Books today</th><th>What the application must do</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><strong>Sales invoice</strong></td>
+            <td>The rate depends on the document date, HSN, place of supply and scheme. For a covered taxpayer, an e-invoice also carries an IRN and QR.</td>
+            <td>The item rate is free text. Nothing records which rate version or legal entry produced the line.</td>
+            <td>Resolve the rate at line entry, show the effective date, seal the version on the line, and print the IRN when present.</td>
+          </tr>
+          <tr>
+            <td><strong>Credit note</strong></td>
+            <td>Post-supply discounts can reduce value without a prior agreement, but only with a credit note and the recipient's ITC reversal. The 30 November deadline stays.</td>
+            <td><span class="mono">reference_no</span> is free text. No parent invoice, reason code or ITC reversal evidence.</td>
+            <td>Link the note to the original invoice, inherit its rate and place of supply, record the reason, and track the reversal.</td>
+          </tr>
+          <tr>
+            <td><strong>Purchase bill</strong></td>
+            <td>Specified scrap from unregistered suppliers is RCM from 1 November 2026. For AATO above ₹5 crore, RCM self-invoices and imports of services need an IRN from 1 January 2027.</td>
+            <td>No self-invoice type, no RCM flag, no IRP submission, no IMS match.</td>
+            <td>Create a self-invoice, mark the RCM liability, submit to the IRP, and hold the ITC until the 2B match.</td>
+          </tr>
+          <tr>
+            <td><strong>Stock</strong></td>
+            <td>GST is recoverable, so a rate change does not revalue stock. It does change tax-inclusive price lists, margin and the tax on the next sale.</td>
+            <td>The item has one price and one rate. There is no effective-dated price or rate history.</td>
+            <td>Keep stock at cost excluding recoverable GST. Version the price list. Never reprice an old movement.</td>
+          </tr>
+          <tr>
+            <td><strong>Returns</strong></td>
+            <td>GSTR-3B liability is hard-locked. Corrections go through GSTR-1A. IMS actions can change GSTR-2B before 3B is filed.</td>
+            <td>No GSTR-1, 3B, 2B or IMS working paper. Reports do not carry a rate-version split.</td>
+            <td>Produce rate-versioned working papers, an HSN summary by rate, and an IMS match queue.</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="cols c3" style="margin-top:2px">
+        <div class="panel brick" data-an style="--d:.22s">
+          <h3>The invoice risk</h3>
+          <p>A 5 percent line billed at 18 percent is not a rounding error. It is a wrong tax invoice, a wrong GSTR-1 and a credit note.</p>
+        </div>
+        <div class="panel warn" data-an style="--d:.26s">
+          <h3>The credit risk</h3>
+          <p>A discount note without a parent invoice and an ITC reversal is a commercial note, not a GST credit note. The output tax does not move.</p>
+        </div>
+        <div class="panel tint" data-an style="--d:.3s">
+          <h3>The cash risk</h3>
+          <p>An RCM self-invoice without an IRN puts the input credit at risk. The tax is still payable, even if the credit is not available.</p>
+        </div>
+      </div>
+
+      <div data-an style="--d:.36s;margin-top:auto;border-top:1px solid var(--ink);padding-top:12px;display:flex;justify-content:space-between;align-items:flex-end;gap:30px">
+        <div class="quote" style="font-size:19px;max-width:72ch">Crown Books already stores the amounts. It does not store the law that produced them, or the document that reverses them.</div>
+        <div class="mono" style="font-size:10px;color:var(--ink-3);white-space:nowrap">THE GAP IS THE MODEL</div>
+      </div>
+    </div>
+    <div class="foot"><span class="src">Sources: CGST Act sections 15, 16, 17, 31, 34; Rule 46, 47A, 48; 57th Council release; GSTN IMS FAQs. Synthetic examples.</span><span class="pg">06</span></div>
+  </section>
+
+  <!-- 7 DESIGN PRINCIPLE -->
+  <section class="slide" data-title="The design principle" data-section="The model">
+    <div class="kicker" data-an><span class="num">07</span> The design principle</div>
+    <h1 class="action" data-an style="--d:.05s">A rate is a dated legal fact, not a field on an <em>item.</em></h1>
+    <div class="rule" data-an style="--d:.08s"></div>
+    <div class="body" style="justify-content:space-between">
+      <div class="layer" data-an style="--d:.12s;grid-template-columns:1fr 34px 1fr 34px 1fr">
+        <div class="box">
+          <div class="n">01 / LAW</div>
+          <h4>Notification and entry</h4>
+          <p>09/2025-CT(R), Schedule II, HSN 8415. Effective 22 September 2025. 18 percent. The law is the source, not the item.</p>
+        </div>
+        <div class="arrow">&#8594;</div>
+        <div class="box">
+          <div class="n">02 / MAPPING</div>
+          <h4>HSN plus conditions</h4>
+          <p>8415 maps to that rate version on that date. The mapping carries the condition: value, pack, brand, ITC option, state.</p>
+        </div>
+        <div class="arrow">&#8594;</div>
+        <div class="box">
+          <div class="n">03 / DOCUMENT</div>
+          <h4>Sealed at post</h4>
+          <p>The line stores the rate version, HSN, supply type and legal basis. A reprint reads the seal, not today's table.</p>
+        </div>
+      </div>
+
+      <div class="cols c2" style="margin-top:4px">
+        <div class="panel brick" data-an style="--d:.2s">
+          <h3>Today</h3>
+          <div class="mono" style="font-size:10.5px;line-height:1.65;background:#0D1411;color:#D9D2BF;padding:10px 12px;border-left:3px solid var(--brick);white-space:pre;overflow:auto">items.gst_rate_bps = 1800
+tax_rates: 0, 5, 18, 40
+  no legal basis, no HSN, no state
+voucher_item_lines.gst_rate_bps = 1800
+  the number is sealed, the reason is not</div>
+          <p style="margin-top:8px">A rate can be right today and unrepeatable in an audit. The item form does not read the tax-rate master.</p>
+        </div>
+        <div class="panel ok" data-an style="--d:.26s">
+          <h3>Target</h3>
+          <div class="mono" style="font-size:10.5px;line-height:1.65;background:#0D1411;color:#D9D2BF;padding:10px 12px;border-left:3px solid var(--ok);white-space:pre;overflow:auto">tax_rate_versions: v2025-09-22
+  Sch II, 1800 bps, legal basis
+hsn_rate_map: 8415 -> v2025-09-22
+voucher_line.tax_rate_version_id = v2025-09-22
+  plus HSN, supply type, ITC status</div>
+          <p style="margin-top:8px">The invoice can answer which notification, which entry, which date, and which document it reverses.</p>
+        </div>
+      </div>
+
+      <div class="cols c3" data-an style="--d:.3s">
+        <div class="panel flat" style="border-top:1px solid var(--rule-2);border-left:0;border-right:0;border-bottom:0;padding:7px 0 0">
+          <h3>Item form</h3>
+          <p>The rate becomes a choice from the active versions, not a number typed from memory.</p>
+        </div>
+        <div class="panel flat" style="border-top:1px solid var(--rule-2);border-left:0;border-right:0;border-bottom:0;padding:7px 0 0">
+          <h3>Voucher line</h3>
+          <p>The document date is an input to the rate, not a default. The line shows the effective date and the source.</p>
+        </div>
+        <div class="panel flat" style="border-top:1px solid var(--rule-2);border-left:0;border-right:0;border-bottom:0;padding:7px 0 0">
+          <h3>Print and reports</h3>
+          <p>The seal is the source. A reprint never consults the current rate table.</p>
+        </div>
+      </div>
+
+      <div data-an style="--d:.36s;border-top:1px solid var(--ink);padding-top:9px;display:flex;justify-content:space-between;gap:36px">
+        <div style="font-size:12.5px;line-height:1.42;max-width:84ch"><span class="strong">The test we will apply:</span> take any posted bill from any year, open it on a machine with today's rates loaded, and reprint it. If one paise or one rate changes, the model is wrong.</div>
+        <div class="mono" style="font-size:10px;color:var(--accent);white-space:nowrap">DATE &gt; DEFAULT</div>
+      </div>
+    </div>
+    <div class="foot"><span class="src">Source: repository review of docs/02-database-schema.md, docs/04-tax-rounding-and-numbering.md, docs/13-masters.md; Notification 09/2025-CT(R).</span><span class="pg">07</span></div>
+  </section>
+
+  <!-- 8 DATA MODEL -->
+  <section class="slide" data-title="Data model" data-section="The model">
+    <div class="kicker" data-an><span class="num">08</span> Data model</div>
+    <h1 class="action" data-an style="--d:.05s">Nine tables carry the change. Four already <em>exist.</em></h1>
+    <div class="rule" data-an style="--d:.08s"></div>
+    <div class="body">
+      <div class="erd" data-an style="--d:.12s">
+        <div class="stack">
+          <div class="tbl">
+            <div class="h">items <span>existing</span></div>
+            <div class="f key">id, company_id</div>
+            <div class="f">name, sku, hsn_sac</div>
+            <div class="f">gst_rate_bps, cess_rate_bps</div>
+            <div class="f new">tax_rate_version_id</div>
+            <div class="f new">hsn_code_normalized</div>
+            <div class="f">is_service, uom_id</div>
+          </div>
+          <div class="tbl">
+            <div class="h">tax_rates <span>existing</span></div>
+            <div class="f key">id, company_id</div>
+            <div class="f">gst_rate_bps, cess_rate_bps</div>
+            <div class="f">description</div>
+            <div class="f">effective_from, effective_to</div>
+            <div class="f new">legal_basis, supply_type</div>
+            <div class="f new">state_scope, schedule</div>
+          </div>
+        </div>
+        <div class="stack">
+          <div class="tbl">
+            <div class="h">vouchers <span>existing</span></div>
+            <div class="f key">id, company_id, voucher_type</div>
+            <div class="f">number, voucher_date, fy</div>
+            <div class="f">party_id, place_of_supply_state_code</div>
+            <div class="f">status, totals</div>
+            <div class="f new">original_invoice_id</div>
+            <div class="f new">reason_code, irn, qr_payload</div>
+            <div class="f new">einvoice_status</div>
+          </div>
+          <div class="tbl">
+            <div class="h">voucher_item_lines <span>existing</span></div>
+            <div class="f key">id, voucher_id, item_id</div>
+            <div class="f">description_snapshot, hsn_snapshot</div>
+            <div class="f">gst_rate_bps, taxable, cgst, sgst</div>
+            <div class="f new">tax_rate_version_id</div>
+            <div class="f new">supply_type, itc_status</div>
+            <div class="f new">rate_source, legal_basis_snapshot</div>
+          </div>
+        </div>
+        <div class="stack">
+          <div class="tbl">
+            <div class="h">tax_rate_versions <span>new</span></div>
+            <div class="f key">id, rate_code, effective_from</div>
+            <div class="f">gst_bps, cess_bps, effective_to</div>
+            <div class="f">legal_basis, schedule</div>
+            <div class="f">supply_type, condition_key</div>
+            <div class="f">state_scope, is_composition</div>
+          </div>
+          <div class="tbl">
+            <div class="h">hsn_rate_map <span>new</span></div>
+            <div class="f key">id, hsn_code, effective_from</div>
+            <div class="f">tax_rate_version_id, condition_key</div>
+            <div class="f">description, notification_ref</div>
+            <div class="f">effective_to, state_scope</div>
+          </div>
+          <div class="tbl">
+            <div class="h">document_links / irp / ims <span>new</span></div>
+            <div class="f key">document_links: source_id, target_id</div>
+            <div class="f">link_type, amount_minor, reason</div>
+            <div class="f">einvoice_submissions: irn, ack, payload</div>
+            <div class="f">ims_records: supplier, invoice, action</div>
+            <div class="f">itc_eligible, matched_voucher_id</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="cols c3" style="margin-top:4px">
+        <div class="panel" data-an style="--d:.2s">
+          <h3>Why not just add 40 to the list</h3>
+          <p>The four numbers are already there. The missing parts are the date, the legal entry, the condition and the document link. A fifth number fixes nothing.</p>
+        </div>
+        <div class="panel tint" data-an style="--d:.25s">
+          <h3>Why duplicate the rate on the line</h3>
+          <p>The line needs a fast, immutable answer. The version pointer gives the audit trail. The basis points keep the arithmetic and the reprint stable.</p>
+        </div>
+        <div class="panel ok" data-an style="--d:.3s">
+          <h3>Why keep the old columns</h3>
+          <p>Phase 1 is additive. Existing reports and postings keep working. The old columns become the fallback until the resolver is proven.</p>
+        </div>
+      </div>
+
+      <div data-an style="--d:.36s;border-top:1px solid var(--ink);padding-top:8px;display:flex;justify-content:space-between;gap:30px">
+        <div style="font-size:11.5px;line-height:1.4;max-width:88ch"><span class="strong">Immutability rule:</span> a posted document is append-only. A correction is a new document, never an update. The schema enforces this with a post guard, not a convention.</div>
+        <div class="mono" style="font-size:10px;color:var(--ink-3);white-space:nowrap">ADDITIVE, NOT A REWRITE</div>
+      </div>
+    </div>
+    <div class="foot"><span class="src">Source: docs/02-database-schema.md; src-tauri/migrations/0000_accounting_core.sql; docs/01-domain-model.md. Field names are proposed unless already present.</span><span class="pg">08</span></div>
+  </section>
+
+  <!-- 9 RESOLUTION -->
+  <section class="slide" data-title="Rate resolution" data-section="The model">
+    <div class="kicker" data-an><span class="num">09</span> The resolver</div>
+    <h1 class="action" data-an style="--d:.05s">Resolve by date, HSN, state and scheme. Never by <em>today's default.</em></h1>
+    <div class="rule" data-an style="--d:.08s"></div>
+    <div class="body">
+      <div class="algo" data-an style="--d:.12s">
+        <div class="a"><div class="n">01</div><div class="t">Document date</div><div class="d">Use the voucher date, not the system clock. Store it as an ISO date. No time zone arithmetic.</div></div>
+        <div class="a"><div class="n">02</div><div class="t">Supply type</div><div class="d">Goods, service, actionable claim, RCM, export, SEZ, composition. The same HSN can resolve differently.</div></div>
+        <div class="a"><div class="n">03</div><div class="t">HSN or SAC</div><div class="d">Normalize to 4, 6 or 8 digits. Match the longest valid entry. Keep the raw value on the line.</div></div>
+        <div class="a"><div class="n">04</div><div class="t">Conditions</div><div class="d">Value, pack size, brand, ITC option, state. A condition key selects the entry, not a second lookup table.</div></div>
+        <div class="a"><div class="n">05</div><div class="t">Seal</div><div class="d">Return the rate version and legal basis. Store both on the line. If no version, block the post.</div></div>
+      </div>
+
+      <div class="cols c2a" style="margin-top:4px">
+        <div class="panel" data-an style="--d:.2s">
+          <h3>Two days, two answers</h3>
+          <table>
+            <thead><tr><th>Date</th><th>Item</th><th>Place</th><th class="num">Rate</th><th>Basis</th></tr></thead>
+            <tbody>
+              <tr><td class="mono">21 Sep 2025</td><td>AC, HSN 8415</td><td>MH to MH</td><td class="num">28%</td><td>Old Schedule IV, CGST 14 + SGST 14</td></tr>
+              <tr><td class="mono">22 Sep 2025</td><td>AC, HSN 8415</td><td>MH to MH</td><td class="num">18%</td><td>09/2025-CT(R), Sch II, CGST 9 + SGST 9</td></tr>
+              <tr><td class="mono">31 Jan 2026</td><td>Cigarettes, 2402</td><td>MH to MH</td><td class="num">28% + cess</td><td>Old entry, compensation cess</td></tr>
+              <tr><td class="mono">1 Feb 2026</td><td>Cigarettes, 2402</td><td>MH to MH</td><td class="num">40%</td><td>19/2025-CT(R), Sch III, RSP valuation</td></tr>
+            </tbody>
+          </table>
+          <p class="note" style="margin-top:7px">Synthetic examples. The point is the date boundary, not the product mix.</p>
+        </div>
+        <div class="panel brick" data-an style="--d:.26s">
+          <h3>The hard rule</h3>
+          <p style="font-size:14px;color:var(--ink)">If the resolver cannot name the notification, the entry, the effective date and the rate, the document does not post.</p>
+          <p style="margin-top:8px">A blocked post is cheaper than a wrong GSTR-1. The review queue is a feature, not an exception.</p>
+          <div class="mono" style="font-size:10px;margin-top:10px;color:var(--brick)">FAIL CLOSED, NOT FAIL DEFAULT</div>
+        </div>
+      </div>
+
+      <div class="cols c3" style="margin-top:2px">
+        <div class="panel flat" data-an style="--d:.32s">
+          <h3>Pure function</h3>
+          <p>Inputs in, version out. No database writes, no clock, no UI state. It is unit-testable at every date boundary.</p>
+        </div>
+        <div class="panel flat" data-an style="--d:.36s">
+          <h3>One caller</h3>
+          <p>The item form, voucher entry, importer, reports and print all call the same resolver. No second rate path.</p>
+        </div>
+        <div class="panel flat" data-an style="--d:.4s">
+          <h3>Audit trail</h3>
+          <p>Every resolution can be logged with its inputs and answer. A support ticket becomes a replay, not an investigation.</p>
+        </div>
+      </div>
+
+      <div class="panel" data-an style="--d:.44s;margin-top:auto">
+        <h3>One signature, no hidden state</h3>
+        <div class="mono" style="font-size:10.5px;line-height:1.65;background:#0D1411;color:#D9D2BF;padding:10px 12px;border-left:3px solid var(--accent);white-space:pre;overflow:auto">resolve_rate({ date, hsn, supply_type, state, scheme, value, itc_option })
+  -> { tax_rate_version_id, gst_bps, cess_bps, legal_basis }
+  -> RATE_NOT_FOUND, document blocked</div>
+      </div>
+    </div>
+    <div class="foot"><span class="src">Sources: Notification 09/2025-CT(R); 19/2025-CT(R); CGST Rule 46; docs/04-tax-rounding-and-numbering.md. Rates shown are from the named instruments.</span><span class="pg">09</span></div>
+  </section>
+
+  <!-- 10 SNAPSHOT -->
+  <section class="slide" data-title="Snapshot and immutability" data-section="The model">
+    <div class="kicker" data-an><span class="num">10</span> The sealed document</div>
+    <h1 class="action" data-an style="--d:.05s">Seal the answer at post. Never re-derive an old <em>bill.</em></h1>
+    <div class="rule" data-an style="--d:.08s"></div>
+    <div class="body" style="justify-content:space-between">
+      <div class="seal" data-an style="--d:.12s">
+        <div class="s"><div class="k">Rate</div><div class="v">18% + cess, in basis points</div></div>
+        <div class="s"><div class="k">Version</div><div class="v">v2025-09-22, Sch II</div></div>
+        <div class="s"><div class="k">HSN</div><div class="v">8415, raw and normalized</div></div>
+        <div class="s"><div class="k">Supply</div><div class="v">Goods, regular, intra-state</div></div>
+        <div class="s"><div class="k">Place</div><div class="v">27 to 27, CGST + SGST</div></div>
+        <div class="s"><div class="k">Tax</div><div class="v">Taxable, CGST, SGST, IGST, cess</div></div>
+        <div class="s"><div class="k">Document</div><div class="v">Number, date, party, original link</div></div>
+        <div class="s"><div class="k">Proof</div><div class="v">IRN, ack, QR, optional hash</div></div>
+      </div>
+
+      <div class="flow" data-an style="--d:.2s;margin-top:2px">
+        <div class="step"><div class="n">01</div><div class="t">Draft</div><div class="d">Editable. No ledger, no stock, no number consumed.</div></div>
+        <div class="step"><div class="n">02</div><div class="t">Validate</div><div class="d">Resolver answers. HSN, GSTIN, place of supply, RCM and e-invoice checks.</div></div>
+        <div class="step"><div class="n">03</div><div class="t">Post</div><div class="d">Seal the line. Write ledger, stock, allocation and number in one transaction.</div></div>
+        <div class="step"><div class="n">04</div><div class="t">Print</div><div class="d">Read the seal. IRN and QR appear only if the submission exists.</div></div>
+        <div class="step"><div class="n">05</div><div class="t">Report</div><div class="d">GSTR-1, 3B and HSN summary read the same seal.</div></div>
+        <div class="step"><div class="n">06</div><div class="t">Reprint</div><div class="d">Same bytes, same rate, same totals, any year.</div></div>
+      </div>
+
+      <div class="cols c2" style="margin-top:2px">
+        <div class="panel ok" data-an style="--d:.28s">
+          <h3>What can change after post</h3>
+          <ul>
+            <li>The status: active, cancelled by a mirror, or reversed.</li>
+            <li>The IRN status: pending, generated, failed, cancelled.</li>
+            <li>The IMS action on a purchase: accept, reject, pending.</li>
+            <li>A new document: credit note, debit note, receipt, payment.</li>
+          </ul>
+        </div>
+        <div class="panel brick" data-an style="--d:.34s">
+          <h3>What cannot change after post</h3>
+          <ul>
+            <li>The rate, the tax amounts, the taxable value or the total.</li>
+            <li>The HSN, description, UOM or place of supply snapshot.</li>
+            <li>The original invoice link on a credit note.</li>
+            <li>The document number. A cancelled number is never reused.</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="cols c3" data-an style="--d:.38s">
+        <div class="panel flat" style="border-top:1px solid var(--rule-2);border-left:0;border-right:0;border-bottom:0;padding:7px 0 0">
+          <h3>Replay a 2017 bill</h3>
+          <p>The original rate, HSN and tax are on the line. The current rate table is irrelevant.</p>
+        </div>
+        <div class="panel flat" style="border-top:1px solid var(--rule-2);border-left:0;border-right:0;border-bottom:0;padding:7px 0 0">
+          <h3>Replay a 2025 bill</h3>
+          <p>The 22 September 2025 version is named. A 2026 rate change cannot touch it.</p>
+        </div>
+        <div class="panel flat" style="border-top:1px solid var(--rule-2);border-left:0;border-right:0;border-bottom:0;padding:7px 0 0">
+          <h3>Replay a credit note</h3>
+          <p>The parent invoice id carries the old rate. The note inherits it, not today's rate.</p>
+        </div>
+      </div>
+
+      <div data-an style="--d:.44s;border-top:1px solid var(--ink);padding-top:8px;display:flex;justify-content:space-between;gap:30px">
+        <div style="font-size:11.5px;line-height:1.4;max-width:90ch"><span class="strong">Why this is enough:</span> the existing schema already snapshots the rate and amounts. The change is to snapshot the reason, the version and the document link, and to make the post guard explicit.</div>
+        <div class="mono" style="font-size:10px;color:var(--ink-3);white-space:nowrap">APPEND-ONLY</div>
+      </div>
+    </div>
+    <div class="foot"><span class="src">Source: docs/02-database-schema.md; docs/04-tax-rounding-and-numbering.md; docs/03-voucher-posting-rules.md.</span><span class="pg">10</span></div>
+  </section>
+
+  <!-- 11 MIGRATE ITEMS -->
+  <section class="slide" data-title="Migrating items" data-section="Migration">
+    <div class="kicker" data-an><span class="num">11</span> Migration, part one</div>
+    <h1 class="action" data-an style="--d:.05s">Migrate items by evidence, not by <em>guessing.</em></h1>
+    <div class="rule" data-an style="--d:.08s"></div>
+    <div class="body" style="justify-content:space-between">
+      <div class="flow" data-an style="--d:.12s">
+        <div class="step"><div class="n">01</div><div class="t">Normalize</div><div class="d">Trim, uppercase and validate HSN or SAC. Flag blanks, short codes and service codes used on goods.</div></div>
+        <div class="step"><div class="n">02</div><div class="t">Match</div><div class="d">Match the longest valid entry in the rate map for the books begin date. Record the evidence.</div></div>
+        <div class="step"><div class="n">03</div><div class="t">Assign</div><div class="d">Set the item's default rate version. Keep the typed rate as a fallback, not the source.</div></div>
+        <div class="step"><div class="n">04</div><div class="t">Review</div><div class="d">Unmatched or ambiguous items go to a queue. They cannot post until a human decides.</div></div>
+      </div>
+
+      <div class="cols c2a" style="margin-top:4px">
+        <div class="panel" data-an style="--d:.2s">
+          <h3>Four examples, four different dates</h3>
+          <table>
+            <thead><tr><th>Item</th><th>HSN</th><th class="num">Before</th><th class="num">After</th><th>Effective</th></tr></thead>
+            <tbody>
+              <tr><td>Toothpaste 100g</td><td class="mono">3306</td><td class="num">18%</td><td class="num">5%</td><td class="mono" style="padding-left:26px">22 Sep 2025</td></tr>
+              <tr><td>Split AC 1.5T</td><td class="mono">8415</td><td class="num">28%</td><td class="num">18%</td><td class="mono" style="padding-left:26px">22 Sep 2025</td></tr>
+              <tr><td>Cement bag 50kg</td><td class="mono">2523</td><td class="num">28%</td><td class="num">18%</td><td class="mono" style="padding-left:26px">22 Sep 2025</td></tr>
+              <tr><td>UHT milk 1L</td><td class="mono">0401</td><td class="num">5%</td><td class="num">0%</td><td class="mono" style="padding-left:26px">22 Sep 2025</td></tr>
+              <tr><td>Cigarettes</td><td class="mono">2402</td><td class="num">28% + cess</td><td class="num">40%</td><td class="mono" style="padding-left:26px">1 Feb 2026</td></tr>
+            </tbody>
+          </table>
+          <p class="note" style="margin-top:7px">Synthetic item names. Rates are from the 56th Council release and 19/2025-CT(R).</p>
+        </div>
+        <div class="stack">
+          <div class="panel tint" data-an style="--d:.26s">
+            <h3>Dry-run counts</h3>
+            <div class="kpis" style="grid-template-columns:1fr 1fr;gap:12px">
+              <div class="kpi"><div class="v" style="font-size:28px">412</div><div class="l">active items</div></div>
+              <div class="kpi"><div class="v" style="font-size:28px">37</div><div class="l">no HSN match</div></div>
+            </div>
+            <div class="kpis" style="grid-template-columns:1fr 1fr;gap:12px;margin-top:10px">
+              <div class="kpi"><div class="v" style="font-size:28px">9</div><div class="l">ambiguous entries</div></div>
+              <div class="kpi"><div class="v" style="font-size:28px;color:var(--ok)">0</div><div class="l">auto-guessed</div></div>
+            </div>
+          </div>
+          <div class="panel brick" data-an style="--d:.32s">
+            <p style="font-size:11.5px;color:var(--ink)"><span class="strong">No silent repair.</span> The migration never invents an HSN or a rate. An unmatched item is a visible queue, not a default of 18 percent.</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="cols c3" data-an style="--d:.36s">
+        <div class="panel flat" style="border-top:1px solid var(--rule-2);border-left:0;border-right:0;border-bottom:0;padding:7px 0 0">
+          <h3>Queue</h3>
+          <p>Export the 46 items with HSN, old rate and the candidate entry. No writes.</p>
+        </div>
+        <div class="panel flat" style="border-top:1px solid var(--rule-2);border-left:0;border-right:0;border-bottom:0;padding:7px 0 0">
+          <h3>Review</h3>
+          <p>One CA session. Approve the match, correct the HSN, or block the item.</p>
+        </div>
+        <div class="panel flat" style="border-top:1px solid var(--rule-2);border-left:0;border-right:0;border-bottom:0;padding:7px 0 0">
+          <h3>Cutoff</h3>
+          <p>18 December 2026. After that, no item posts without a resolved version.</p>
+        </div>
+      </div>
+
+      <div data-an style="--d:.42s;border-top:1px solid var(--ink);padding-top:8px;display:flex;justify-content:space-between;gap:30px">
+        <div style="font-size:11.5px;line-height:1.4;max-width:86ch"><span class="strong">The count that matters:</span> 46 items need a human before the first new bill. That is a two-day review for a catalog of this size, not a project.</div>
+        <div class="mono" style="font-size:10px;color:var(--brick);white-space:nowrap">37 + 9 = 46 REVIEW</div>
+      </div>
+    </div>
+    <div class="foot"><span class="src">Sources: 56th Council release; 19/2025-CT(R); docs/13-masters.md. Counts are synthetic for planning, not client data.</span><span class="pg">11</span></div>
+  </section>
+
+  <!-- 12 MIGRATE DOCUMENTS -->
+  <section class="slide" data-title="Migrating open documents" data-section="Migration">
+    <div class="kicker" data-an><span class="num">12</span> Migration, part two</div>
+    <h1 class="action" data-an style="--d:.05s">Old documents keep their <em>old law.</em></h1>
+    <div class="rule" data-an style="--d:.08s"></div>
+    <div class="body">
+      <table data-an style="--d:.12s">
+        <thead><tr><th style="width:18%">Document</th><th style="width:30%">Migration rule</th><th style="width:26%">What we link</th><th>What we never do</th></tr></thead>
+        <tbody>
+          <tr><td><strong>Open sales invoices</strong></td><td>Keep the posted rate and amounts. Compute outstanding from allocations, not from the rate table.</td><td>Party, place of supply, original number.</td><td>Recalculate tax, reprice the line or change the total.</td></tr>
+          <tr><td><strong>Open purchase bills</strong></td><td>Keep the posted input tax. Mark the ITC status from the voucher, not from today's section 17(5).</td><td>Supplier GSTIN, bill number, RCM flag.</td><td>Recompute eligible ITC or drop a credit silently.</td></tr>
+          <tr><td><strong>Credit notes</strong></td><td>Keep the note's own rate. Link to the original invoice where the reference is exact.</td><td>Original invoice id, reason, ITC reversal evidence.</td><td>Auto-link by amount or date alone.</td></tr>
+          <tr><td><strong>Debit notes</strong></td><td>Same as credit notes, with the direction reversed.</td><td>Original invoice id, reason.</td><td>Merge into the invoice or rewrite its total.</td></tr>
+          <tr><td><strong>Stock</strong></td><td>Keep quantity and cost. GST is not in stock value. No revaluation on a rate change.</td><td>Item, godown, movement.</td><td>Reprice old movements or change opening quantity.</td></tr>
+          <tr><td><strong>Opening balances</strong></td><td>Freeze at the books begin date. A rate change after that date does not touch them.</td><td>Party, account, bill.</td><td>Replay the opening entry through the new resolver.</td></tr>
+        </tbody>
+      </table>
+
+      <div class="cols c2" style="margin-top:4px">
+        <div class="panel brick" data-an style="--d:.22s">
+          <h3>The test case</h3>
+          <p style="font-size:13px;color:var(--ink)">An open invoice dated 18 September 2025 at 28 percent stays at 28 percent after migration. A credit note issued in November 2026, before the 30 November deadline, inherits 28 percent, not today's 18 percent.</p>
+          <p style="margin-top:7px">If the app cannot do this, the migration has changed history. That is the one outcome we will not accept.</p>
+        </div>
+        <div class="panel" data-an style="--d:.28s">
+          <h3>The cutover sequence</h3>
+          <ol style="margin:0;padding-left:16px;font-size:11.5px;line-height:1.5;color:var(--ink-2)">
+            <li>Freeze the item master and snapshot the database.</li>
+            <li>Run the dry run. Produce a difference report, no writes.</li>
+            <li>Enable dual-read. New drafts resolve both ways; log mismatches.</li>
+            <li>Enable per company. Block the post on any unresolved line.</li>
+          </ol>
+        </div>
+      </div>
+
+      <div data-an style="--d:.34s;border-top:1px solid var(--ink);padding-top:8px;display:flex;justify-content:space-between;gap:30px">
+        <div style="font-size:11.5px;line-height:1.4;max-width:88ch"><span class="strong">The open-document risk:</span> a credit note against a pre-change invoice is the most likely place for a wrong rate. It is also the easiest to test, because the parent invoice already has the answer.</div>
+        <div class="mono" style="font-size:10px;color:var(--ink-3);white-space:nowrap">HISTORY IS EVIDENCE</div>
+      </div>
+    </div>
+    <div class="foot"><span class="src">Source: docs/02-database-schema.md; docs/03-voucher-posting-rules.md; CGST Act section 34. Synthetic example.</span><span class="pg">12</span></div>
+  </section>
+
+  <!-- 13 APPLICATION CHANGES -->
+  <section class="slide" data-title="Application changes" data-section="Build">
+    <div class="kicker" data-an><span class="num">13</span> What we build</div>
+    <h1 class="action" data-an style="--d:.05s">Seven surfaces, one <em>resolver.</em></h1>
+    <div class="rule" data-an style="--d:.08s"></div>
+    <div class="body" style="justify-content:space-between">
+      <div class="surfaces" data-an style="--d:.12s">
+        <div class="surface">
+          <div class="t">Masters</div>
+          <div class="n"><b>Now:</b> a rate list with dates.<br><b>After:</b> rate versions with legal basis, schedule, state and supply type. A change is a new version, never an edit.</div>
+        </div>
+        <div class="surface">
+          <div class="t">Item form</div>
+          <div class="n"><b>Now:</b> free 0 to 50 rate.<br><b>After:</b> HSN lookup, active rate at the books date, a warning when the typed rate is not in the map, and a review action.</div>
+        </div>
+        <div class="surface">
+          <div class="t">Voucher entry</div>
+          <div class="n"><b>Now:</b> rate typed per line.<br><b>After:</b> rate resolved by date and HSN, effective date shown, RCM toggle, original invoice picker for notes.</div>
+        </div>
+        <div class="surface">
+          <div class="t">Importer</div>
+          <div class="n"><b>Now:</b> item rate from the sheet.<br><b>After:</b> map HSN, reject unknown rates, show a preview of the resolved version, require a human for ambiguous rows.</div>
+        </div>
+        <div class="surface">
+          <div class="t">Reports</div>
+          <div class="n"><b>Now:</b> sales and purchase registers.<br><b>After:</b> GSTR-1 and 3B working papers, HSN summary by rate version, IMS match queue, rate-change split for the year.</div>
+        </div>
+        <div class="surface">
+          <div class="t">Print</div>
+          <div class="n"><b>Now:</b> tax invoice with rate and tax analysis.<br><b>After:</b> IRN and QR block when present, original invoice reference on a credit note, "not valid without IRN" watermark when pending.</div>
+        </div>
+        <div class="surface">
+          <div class="t">Validations</div>
+          <div class="n"><b>Now:</b> balance, duplicate bill, inactive party.<br><b>After:</b> unresolved rate, missing HSN, wrong place of supply, missing IRN, credit note beyond 30 November, ITC mismatch.</div>
+        </div>
+        <div class="surface" style="background:var(--accent-soft);border-color:#C6D6DF">
+          <div class="t">One rule</div>
+          <div class="n"><b>Every surface calls the same resolver.</b> No screen, report or importer computes a rate on its own. The resolver is the only place the law becomes a number.</div>
+        </div>
+      </div>
+
+      <div class="cols c2a" style="margin-top:4px">
+        <div class="panel" data-an style="--d:.24s">
+          <h3>The screens that change least</h3>
+          <p>The ledger, posting engine, allocation, stock movement and trial balance are untouched. The change is at the boundary where a document is captured and sealed.</p>
+          <p class="note" style="margin-top:6px">This is why the estimate is six weeks, not six months. We are adding a layer, not replacing the books.</p>
+        </div>
+        <div class="panel tint" data-an style="--d:.3s">
+          <h3>The screen that changes most</h3>
+          <p>The voucher line. It must show the rate, the effective date and the source, and it must let a human override with a reason. The override is logged, not hidden.</p>
+        </div>
+      </div>
+
+      <div class="flow" data-an style="--d:.34s">
+        <div class="step"><div class="n">01</div><div class="t">Schema</div><div class="d">Tables and backfill.</div></div>
+        <div class="step"><div class="n">02</div><div class="t">Resolver</div><div class="d">Tests first.</div></div>
+        <div class="step"><div class="n">03</div><div class="t">Entry</div><div class="d">Date and HSN.</div></div>
+        <div class="step"><div class="n">04</div><div class="t">Link</div><div class="d">Credit note parent.</div></div>
+        <div class="step"><div class="n">05</div><div class="t">IRP</div><div class="d">Submit and retry.</div></div>
+        <div class="step"><div class="n">06</div><div class="t">Reports</div><div class="d">1, 3B and IMS.</div></div>
+      </div>
+
+      <div data-an style="--d:.4s;border-top:1px solid var(--ink);padding-top:8px;font-size:11.5px;line-height:1.4;color:var(--ink-2)">
+        <span class="strong">The performance budget:</span> the resolver must answer in under 5 ms per line on a 50,000-voucher database, because it runs on every keystroke in the entry grid.
+      </div>
+    </div>
+    <div class="foot"><span class="src">Source: docs/05-reports-spec.md; docs/17-invoice-print.md; docs/21-item-price-tax.md; 57th Council release. Targets are proposed.</span><span class="pg">13</span></div>
+  </section>
+
+  <!-- 14 WORKED INVOICE -->
+  <section class="slide" data-title="Worked invoice before and after" data-section="Evidence">
+    <div class="kicker" data-an><span class="num">14</span> Worked example</div>
+    <h1 class="action" data-an style="--d:.05s">A ₹82,600 invoice, a ₹3,500 discount, two different <em>laws.</em></h1>
+    <div class="rule" data-an style="--d:.08s"></div>
+    <div class="body" style="justify-content:space-between">
+      <div class="invoice" data-an style="--d:.12s">
+        <div class="doc">
+          <div class="dh"><div class="t">Tax invoice</div><div class="m">INV/2026-27/0412<br>12 Oct 2026</div></div>
+          <div style="font-size:8.5px;line-height:1.4;color:var(--ink-3);margin-bottom:5px">Deccan Hardware Co. / GSTIN 27AABCU9603R1ZM / Maharashtra to Maharashtra</div>
+          <table>
+            <thead><tr><th>Description</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">Amount</th></tr></thead>
+            <tbody>
+              <tr><td>Split AC 1.5T, HSN 8415</td><td class="num">2</td><td class="num">35,000</td><td class="num">70,000</td></tr>
+              <tr><td>Taxable value</td><td class="num"></td><td class="num"></td><td class="num">70,000</td></tr>
+              <tr><td>CGST 9%</td><td class="num"></td><td class="num"></td><td class="num">6,300</td></tr>
+              <tr><td>SGST 9%</td><td class="num"></td><td class="num"></td><td class="num">6,300</td></tr>
+              <tr class="tot"><td><strong>Total</strong></td><td class="num"></td><td class="num"></td><td class="num"><strong>82,600</strong></td></tr>
+            </tbody>
+          </table>
+          <div class="stamp">Before 1 Nov 2026</div>
+        </div>
+        <div class="doc after">
+          <div class="dh"><div class="t">Tax invoice</div><div class="m">INV/2026-27/0478<br>12 Nov 2026</div></div>
+          <div style="font-size:8.5px;line-height:1.4;color:var(--ink-3);margin-bottom:5px">Same basket, same party, same state. The date is the only change.</div>
+          <table>
+            <thead><tr><th>Description</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">Amount</th></tr></thead>
+            <tbody>
+              <tr><td>Split AC 1.5T, HSN 8415</td><td class="num">2</td><td class="num">35,000</td><td class="num">70,000</td></tr>
+              <tr><td>Taxable value</td><td class="num"></td><td class="num"></td><td class="num">70,000</td></tr>
+              <tr><td>CGST 9%</td><td class="num"></td><td class="num"></td><td class="num">6,300</td></tr>
+              <tr><td>SGST 9%</td><td class="num"></td><td class="num"></td><td class="num">6,300</td></tr>
+              <tr class="tot"><td><strong>Total</strong></td><td class="num"></td><td class="num"></td><td class="num"><strong>82,600</strong></td></tr>
+            </tbody>
+          </table>
+          <div class="stamp">On or after 1 Nov 2026</div>
+        </div>
+      </div>
+
+      <div class="cols c2" style="margin-top:2px">
+        <div class="panel" data-an style="--d:.2s">
+          <h3>Before: a commercial credit note</h3>
+          <p><strong>5% year-end volume discount = ₹3,500.</strong> No prior agreement, no invoice linkage. The supplier issues a non-GST commercial note. Output tax stays ₹12,600. The customer's ITC stays ₹12,600.</p>
+          <div class="mono" style="font-size:9.5px;line-height:1.55;background:#0D1411;color:#D9D2BF;padding:7px 9px;margin-top:6px;white-space:pre">Dr Discount given   3,500
+   Cr Party                 3,500</div>
+        </div>
+        <div class="panel ok" data-an style="--d:.26s">
+          <h3>After: a GST credit note</h3>
+          <p><strong>Same discount = ₹3,500 + ₹630 GST.</strong> Credit note CN/2026-27/0012 cites the invoice. Output tax falls to ₹11,970. The customer reverses ₹630 ITC.</p>
+          <div class="mono" style="font-size:9.5px;line-height:1.55;background:#0D1411;color:#D9D2BF;padding:7px 9px;margin-top:6px;white-space:pre">Dr Sales returns    3,500
+Dr Output CGST        315
+Dr Output SGST        315
+   Cr Party                 4,130</div>
+        </div>
+      </div>
+
+      <div class="cols c2" style="margin-top:2px">
+        <div class="panel flat" data-an style="--d:.3s;border-top:1px solid var(--rule-2);border-left:0;border-right:0;border-bottom:0;padding:7px 0 0">
+          <h3>Recipient before</h3>
+          <p>No GST credit note, so no ITC reversal. Input credit stays at ₹12,600 and the payable is reduced by a commercial note.</p>
+        </div>
+        <div class="panel flat" data-an style="--d:.33s;border-top:1px solid var(--rule-2);border-left:0;border-right:0;border-bottom:0;padding:7px 0 0">
+          <h3>Recipient after</h3>
+          <p>Reverses ₹630 input tax. The credit note is evidence. The supplier's output tax and the recipient's input tax move together.</p>
+        </div>
+      </div>
+
+      <div data-an style="--d:.36s;border-top:1px solid var(--ink);padding-top:8px;display:flex;justify-content:space-between;gap:34px">
+        <div style="font-size:11.5px;line-height:1.4;max-width:92ch"><span class="strong">What the app must store:</span> the original invoice id, the reason, the discount amount, the tax split, the credit note number and the recipient's ITC reversal. Without the link, the note is commercial paper, not a GST credit note.</div>
+        <div class="mono" style="font-size:10px;color:var(--brick);white-space:nowrap">SECTION 34(2) STILL APPLIES</div>
+      </div>
+    </div>
+    <div class="foot"><span class="src">Synthetic amounts. Source: Finance Act 2026 sections 153-154; Notification 03/2026-CT 26 Oct 2026; CGST Act section 34(2). Rates from 09/2025-CT(R).</span><span class="pg">14</span></div>
+  </section>
+
+  <!-- 15 TESTING -->
+  <section class="slide" data-title="Testing the tax matrix" data-section="Verification">
+    <div class="kicker" data-an><span class="num">15</span> Testing</div>
+    <h1 class="action" data-an style="--d:.05s">Test the calendar, not just the <em>code.</em></h1>
+    <div class="rule" data-an style="--d:.08s"></div>
+    <div class="body">
+      <div class="matrix" data-an style="--d:.12s">
+        <div class="h" style="text-align:left">Date boundary</div><div class="h">Intra-state goods</div><div class="h">Inter-state goods</div><div class="h">Services</div><div class="h">RCM / export</div>
+        <div class="rh">21 / 22 Sep 2025</div><div class="c"><b>28 to 18</b><br>AC, cement, small car</div><div class="c"><b>IGST 28 to 18</b><br>place of supply 27 to 29</div><div class="c"><b>18/12 to 5</b><br>gym, salon, hotel</div><div class="c cool"><b>RCM 18</b><br>self-invoice, no IRN yet</div>
+        <div class="rh">31 Jan / 1 Feb 2026</div><div class="c hot"><b>28 + cess to 40</b><br>cigarettes, pan masala</div><div class="c hot"><b>IGST 40</b><br>RSP valuation</div><div class="c"><b>No change</b><br>services schedule</div><div class="c"><b>Bidis 18</b><br>not 40</div>
+        <div class="rh">31 Oct / 1 Nov 2026</div><div class="c"><b>No general rate</b><br>scrap RCM</div><div class="c"><b>Scrap TDS 2%</b><br>B2B registered</div><div class="c"><b>EV 5% option</b><br>delivery 5%</div><div class="c cool"><b>RCM 18</b><br>scrap from unregistered</div>
+        <div class="rh">31 Dec / 1 Jan 2027</div><div class="c"><b>No rate change</b><br>IRN on RCM self-invoice</div><div class="c"><b>No rate change</b><br>import of services</div><div class="c"><b>No rate change</b><br>IRN on import</div><div class="c cool"><b>RCMDOM / RCMIMP</b><br>schema v1.2</div>
+        <div class="rh">31 Mar / 1 Apr 2027</div><div class="c"><b>No rate change</b><br>capital goods refund<br>Act pending</div><div class="c"><b>No rate change</b><br>registration automation</div><div class="c"><b>No rate change</b><br>return correction (proposed)</div><div class="c"><b>Rule 86A</b><br>blocking procedure</div>
+      </div>
+
+      <div class="cols c3" style="margin-top:4px">
+        <div class="panel" data-an style="--d:.2s">
+          <h3>Golden bills</h3>
+          <p>The two existing PDFs must reprint identically. Add goldens for 0, 5, 18 and 40 percent, a cess line, an RCM self-invoice, a credit note and an e-invoice QR block.</p>
+          <p class="note" style="margin-top:5px">Assert every ledger line, not only the total.</p>
+        </div>
+        <div class="panel" data-an style="--d:.25s">
+          <h3>Regression</h3>
+          <p>Every posted voucher in the test fixture is reprinted and compared. Totals, tax split, ledger lines and rate version must match. A one-paisa drift fails the build.</p>
+        </div>
+        <div class="panel tint" data-an style="--d:.3s">
+          <h3>IRP and IMS mocks</h3>
+          <p>Mock the IRP for success, duplicate IRN, 30-day rejection and schema error. Import an IMS sample for accept, reject, pending and credit note reversal. No live credentials in CI.</p>
+        </div>
+      </div>
+
+      <div data-an style="--d:.36s;border-top:1px solid var(--ink);padding-top:8px;display:flex;justify-content:space-between;gap:30px">
+        <div style="font-size:11.5px;line-height:1.4;max-width:88ch"><span class="strong">The test that catches the real bug:</span> set the clock to 23:59 on 31 December 2026, post an invoice dated 1 January 2027, and assert the resolver returns the 2027 version. Repeat at every boundary.</div>
+        <div class="mono" style="font-size:10px;color:var(--ink-3);white-space:nowrap">DETERMINISTIC BY DATE</div>
+      </div>
+    </div>
+    <div class="foot"><span class="src">Sources: 56th Council release; 19/2025-CT(R); 04/2026-CT; 05/2026-CT; docs/09-testing-strategy.md; docs/04-tax-rounding-and-numbering.md.</span><span class="pg">15</span></div>
+  </section>
+
+  <!-- 16 ROLLOUT -->
+  <section class="slide" data-title="Rollout and rollback" data-section="Delivery">
+    <div class="kicker" data-an><span class="num">16</span> Rollout</div>
+    <h1 class="action" data-an style="--d:.05s">Six weeks, three flags, one <em>pilot.</em></h1>
+    <div class="rule" data-an style="--d:.08s"></div>
+    <div class="body">
+      <table class="gantt-table" data-an style="--d:.12s">
+        <colgroup><col style="width:160px"><col span="6"></colgroup>
+        <thead><tr><th>Workstream</th><th>W1</th><th>W2</th><th>W3</th><th>W4</th><th>W5</th><th>W6</th></tr></thead>
+        <tbody>
+          <tr><td>Schema and backfill<span>additive, no drops</span></td><td><div class="bar"><span>schema</span></div></td><td></td><td></td><td></td><td></td><td></td></tr>
+          <tr><td>Resolver and UI<span>items, entry, print</span></td><td colspan="2"><div class="bar"><span>resolver + UI</span></div></td><td></td><td></td><td></td><td></td></tr>
+          <tr><td>Credit note and IRP<span>link, submit, mock</span></td><td></td><td colspan="2"><div class="bar rust"><span>note + IRP</span></div></td><td></td><td></td><td></td></tr>
+          <tr><td>Dry run<span>all items, all open docs</span></td><td></td><td></td><td></td><td colspan="2"><div class="bar warn"><span>dry run</span></div></td><td></td></tr>
+          <tr><td>Pilot<span>one company, one CA</span></td><td></td><td></td><td></td><td></td><td colspan="2"><div class="bar ok"><span>pilot</span></div></td></tr>
+          <tr><td>Cutover and support<span>flag on, queue open</span></td><td></td><td></td><td></td><td></td><td></td><td><div class="bar ok"><span>cutover</span></div></td></tr>
+        </tbody>
+      </table>
+
+      <div class="cols c3" style="margin-top:4px">
+        <div class="panel" data-an style="--d:.2s">
+          <h3>Flags</h3>
+          <p><span class="mono">gst.rate_versions</span>: off, dual, on.<br><span class="mono">gst.einvoice</span>: off, shadow, on.<br><span class="mono">gst.ims_recon</span>: off, read-only, on.</p>
+          <p class="note" style="margin-top:5px">Flags are per company. A failure in one company does not stop another.</p>
+        </div>
+        <div class="panel" data-an style="--d:.25s">
+          <h3>Gates</h3>
+          <ul>
+            <li>Dry-run mismatch below 0.5 percent of open documents.</li>
+            <li>100 percent of golden bills reprint identically.</li>
+            <li>Zero P1 defects in the pilot week.</li>
+            <li>CA sign-off on the first 50 bills.</li>
+          </ul>
+        </div>
+        <div class="panel brick" data-an style="--d:.3s">
+          <h3>Rollback</h3>
+          <p>Turn the flag off. The old path still reads the old columns. The new tables are additive, so no data is lost and no document is orphaned.</p>
+          <p class="note" style="margin-top:5px">A bad rate version is retired with an end date, never edited.</p>
+        </div>
+      </div>
+
+      <div data-an style="--d:.36s;border-top:1px solid var(--ink);padding-top:8px;display:flex;justify-content:space-between;gap:30px">
+        <div style="font-size:11.5px;line-height:1.4;max-width:90ch"><span class="strong">Support playbook:</span> rate not found, HSN unmapped, IRN failed, credit note mismatch, 2B missing, old bill reprint. Each has an owner, a screenshot and a one-line resolution.</div>
+        <div class="mono" style="font-size:10px;color:var(--ok);white-space:nowrap">ROLLBACK IS A FLAG</div>
+      </div>
+    </div>
+    <div class="foot"><span class="src">Plan dates are proposed. Source: docs/07-phase-plan.md; docs/09-testing-strategy.md; 04/2026-CT; 05/2026-CT.</span><span class="pg">16</span></div>
+  </section>
+
+  <!-- 17 RISKS -->
+  <section class="slide" data-title="Risks" data-section="Risk">
+    <div class="kicker" data-an><span class="num">17</span> Risks</div>
+    <h1 class="action" data-an style="--d:.05s">The three risks that put a wrong number on a tax <em>invoice.</em></h1>
+    <div class="rule" data-an style="--d:.08s"></div>
+    <div class="body">
+      <div class="cols c3" data-an style="--d:.12s;align-items:stretch">
+        <div class="panel brick">
+          <h3>01 / Date boundary</h3>
+          <p><strong>What goes wrong:</strong> a bill dated 21 September 2025 resolves at the rate loaded on 3 December 2026. Or a credit note for an old bill inherits today's rate.</p>
+          <p><strong>Why it happens:</strong> the app reads the current item rate, not the document date.</p>
+          <p><strong>Mitigation:</strong> resolve by voucher date, seal the version, inherit the parent rate on a note, test every boundary.</p>
+          <div class="mono" style="font-size:9px;margin-top:7px;color:var(--brick)">HIGH IMPACT / MEDIUM LIKELIHOOD</div>
+        </div>
+        <div class="panel warn">
+          <h3>02 / HSN classification</h3>
+          <p><strong>What goes wrong:</strong> an item is mapped to the wrong entry, or to a 5 percent entry when the pack, brand or value condition puts it at 18 percent.</p>
+          <p><strong>Why it happens:</strong> a four-value rate map cannot express conditions.</p>
+          <p><strong>Mitigation:</strong> longest-entry match, condition key, review queue, no auto-guess, CA sign-off on ambiguous items.</p>
+          <div class="mono" style="font-size:9px;margin-top:7px;color:var(--warn)">HIGH IMPACT / MEDIUM LIKELIHOOD</div>
+        </div>
+        <div class="panel tint">
+          <h3>03 / Credit note linkage</h3>
+          <p><strong>What goes wrong:</strong> a discount note has no parent invoice, no ITC reversal and no evidence. The supplier reduces output tax and the recipient does not reverse.</p>
+          <p><strong>Why it happens:</strong> the reference is free text and the note has no reason code.</p>
+          <p><strong>Mitigation:</strong> structured parent link, reason, IMS evidence, 30 November guard.</p>
+          <div class="mono" style="font-size:9px;margin-top:7px;color:var(--accent)">HIGH IMPACT / HIGH LIKELIHOOD</div>
+        </div>
+      </div>
+
+      <table data-an style="--d:.22s;margin-top:2px">
+        <thead><tr><th style="width:22%">Secondary risk</th><th style="width:40%">Exposure</th><th>Control</th></tr></thead>
+        <tbody>
+          <tr><td><strong>IRP integration</strong></td><td>Duplicate IRN, timeout, schema error, 30-day rejection. An invoice without an IRN is not valid for the covered taxpayer.</td><td>Idempotency key, retry queue, mock IRP, "IRN pending" watermark, block the print until resolved.</td></tr>
+          <tr><td><strong>Backfill error</strong></td><td>A line is assigned the wrong rate version. The amount stays right but the audit trail is wrong.</td><td>Dry run, amount checksum, review queue, no amount changes, flag rollback.</td></tr>
+          <tr><td><strong>Open documents</strong></td><td>An old invoice is repriced, or a new credit note uses a new rate.</td><td>Parent inheritance, reprint parity, one-paisa regression.</td></tr>
+          <tr><td><strong>State and place of supply</strong></td><td>A 27 to 29 supply is split as CGST plus SGST, or a GSTIN check fails.</td><td>State code validation, GSTIN checksum, intra and inter tests for every rate.</td></tr>
+        </tbody>
+      </table>
+
+      <div data-an style="--d:.32s;margin-top:auto;border-top:1px solid var(--ink);padding-top:12px;display:flex;justify-content:space-between;align-items:flex-end;gap:30px">
+        <div class="quote" style="font-size:19px;max-width:72ch">A silent rate is worse than a missing feature. If the app cannot explain the rate, it must stop, not choose a default.</div>
+        <div class="mono" style="font-size:10px;color:var(--brick);white-space:nowrap">FAIL CLOSED</div>
+      </div>
+    </div>
+    <div class="foot"><span class="src">Sources: 56th and 57th Council releases; 09/2025-CT(R); 19/2025-CT(R); 04/2026-CT; docs/09-testing-strategy.md. Likelihood and impact are the author's assessment.</span><span class="pg">17</span></div>
+  </section>
+
+  <!-- 18 OPEN DECISIONS -->
+  <section class="slide" data-title="Open decisions" data-section="Risk">
+    <div class="kicker" data-an><span class="num">18</span> Open decisions</div>
+    <h1 class="action" data-an style="--d:.05s">Six decisions we cannot make from the <em>statute.</em></h1>
+    <div class="rule" data-an style="--d:.08s"></div>
+    <div class="body">
+      <table data-an style="--d:.12s">
+        <thead><tr><th style="width:24%">Decision</th><th style="width:38%">Options</th><th style="width:24%">Recommendation</th><th>Owner / date</th></tr></thead>
+        <tbody>
+          <tr><td><strong>IRP route</strong></td><td>Direct IRP integration, a GSP, or a file upload for v1.</td><td>GSP for v1. Faster certification, one vendor for all six IRPs. Revisit direct in v2.</td><td>Engineering, 15 Dec 2026</td></tr>
+          <tr><td><strong>IMS scope</strong></td><td>Export-only reconciliation, import of the IMS workbook, or portal API.</td><td>Import the IMS workbook in v1. Export a match queue. No portal API until the format is stable.</td><td>Product, 15 Dec 2026</td></tr>
+          <tr><td><strong>HSN mandatory</strong></td><td>Require HSN on every item, or only on B2B and e-invoice documents.</td><td>Require on every item that posts stock or tax. Allow a free-text service line with a SAC warning.</td><td>Product, 15 Dec 2026</td></tr>
+          <tr><td><strong>Condition model</strong></td><td>One rate per HSN, or a condition key for value, pack, brand and ITC option.</td><td>Condition key in v1. Without it, garments, footwear, bricks and hotels are wrong.</td><td>Engineering, 22 Dec 2026</td></tr>
+          <tr><td><strong>Composition and TCS</strong></td><td>Support now, or block with a clear message.</td><td>Block in v1. A wrong composition invoice is worse than a missing feature.</td><td>Product, 22 Dec 2026</td></tr>
+          <tr><td><strong>E-invoice print</strong></td><td>Print with a pending watermark, or block the print until the IRN arrives.</td><td>Block the final print. Allow a preview marked "not valid without IRN".</td><td>Design, 22 Dec 2026</td></tr>
+        </tbody>
+      </table>
+
+      <div class="cols c2" style="margin-top:4px">
+        <div class="panel tint" data-an style="--d:.22s">
+          <h3>What we need from the room</h3>
+          <p>A pilot company, a named CA, and a decision on the IRP route. The rest can be decided inside the six weeks.</p>
+        </div>
+        <div class="panel brick" data-an style="--d:.28s">
+          <h3>If we defer</h3>
+          <p>The default is the status quo: free-text rates, unlinked credit notes and no IRN. That is a defensible position only if no Crown Books company crosses ₹5 crore or issues a post-supply discount.</p>
+        </div>
+      </div>
+
+      <div data-an style="--d:.34s;border-top:1px solid var(--ink);padding-top:8px;display:flex;justify-content:space-between;gap:30px">
+        <div style="font-size:11.5px;line-height:1.4;max-width:88ch"><span class="strong">The one decision that unlocks the rest:</span> approve the dated rate model. The IRP route, IMS scope and print policy are implementation choices inside it.</div>
+        <div class="mono" style="font-size:10px;color:var(--brick);white-space:nowrap">DECIDE BY 22 DEC 2026</div>
+      </div>
+    </div>
+    <div class="foot"><span class="src">Recommendations are the author's. Legal positions as at 3 December 2026. Source: 57th Council release; 04/2026-CT; 05/2026-CT.</span><span class="pg">18</span></div>
+  </section>
+
+  <!-- 19 SOURCES 1 -->
+  <section class="slide" data-title="Sources: rates and instruments" data-section="Appendix">
+    <div class="kicker" data-an><span class="num">19</span> Sources, part one</div>
+    <h1 class="action" data-an style="--d:.05s">Every rate and date has an <em>instrument.</em></h1>
+    <div class="rule" data-an style="--d:.08s"></div>
+    <div class="body">
+      <p class="note" data-an style="--d:.1s;margin-bottom:2px">All URLs accessed 3 December 2026. Where a notification is listed on a repository rather than a direct PDF, the notification number is the search key.</p>
+      <table class="sources" data-an style="--d:.14s">
+        <thead><tr><th style="width:23%">Instrument</th><th style="width:10%">Date</th><th style="width:11%">Effective</th><th>URL</th><th style="width:7%">Acc.</th></tr></thead>
+        <tbody>
+          <tr><td>56th Council recommendations</td><td>3 Sep 2025</td><td>22 Sep 2025</td><td class="u">https://gstcouncil.gov.in/sites/default/files/2025-09/press_release_press_information_bureau_0.pdf</td><td>03-12-26</td></tr>
+          <tr><td>09/2025-CT(R), goods schedule</td><td>17 Sep 2025</td><td>22 Sep 2025</td><td class="u">https://taxinformation.cbic.gov.in/view-pdf/1010436/ENG/Notifications</td><td>03-12-26</td></tr>
+          <tr><td>10/2025-CT(R), exempt goods</td><td>17 Sep 2025</td><td>22 Sep 2025</td><td class="u">https://taxinformation.cbic.gov.in/view-pdf/1010437/ENG/Notifications</td><td>03-12-26</td></tr>
+          <tr><td>19/2025-CT(R), tobacco rates</td><td>31 Dec 2025</td><td>1 Feb 2026</td><td class="u">https://www.gstcouncil.gov.in/cgst-rate-notification</td><td>03-12-26</td></tr>
+          <tr><td>18/2025-CT(R), gold nominated agency</td><td>24 Oct 2025</td><td>1 Nov 2025</td><td class="u">https://www.gstcouncil.gov.in/cgst-rate-notification</td><td>03-12-26</td></tr>
+          <tr><td>01/2026-CT(R), beverage reclassification</td><td>30 Apr 2026</td><td>1 May 2026</td><td class="u">https://www.gstcouncil.gov.in/cgst-rate-notification</td><td>03-12-26</td></tr>
+          <tr><td>16/2025-CT, Finance Act 2025 commencement</td><td>17 Sep 2025</td><td>1 Oct 2025</td><td class="u">https://www.gstcouncil.gov.in/cgst-tax-notification</td><td>03-12-26</td></tr>
+          <tr><td>Finance Act 2026 (No. 4 of 2026)</td><td>30 Mar 2026</td><td>Ss. 153-155 from 1 Nov 2026</td><td class="u">https://egazette.gov.in/WriteReadData/2026/271439.pdf</td><td>03-12-26</td></tr>
+          <tr><td>03/2026-CT, Finance Act commencement</td><td>26 Oct 2026</td><td>1 Nov 2026</td><td class="u">https://www.gstcouncil.gov.in/cgst-tax-notification</td><td>03-12-26</td></tr>
+          <tr><td>04/2026-CT, e-invoice scope</td><td>26 Oct 2026</td><td>1 Jan 2027</td><td class="u">https://www.gstcouncil.gov.in/cgst-tax-notification</td><td>03-12-26</td></tr>
+          <tr><td>05/2026-CT, CGST Amendment Rules 2026</td><td>26 Oct 2026</td><td>1 Nov 2026, staged</td><td class="u">https://www.gstcouncil.gov.in/cgst-tax-notification</td><td>03-12-26</td></tr>
+          <tr><td>06-07/2026-CT, scrap registration and TDS</td><td>27 Oct 2026</td><td>1 Nov 2026</td><td class="u">https://www.gstcouncil.gov.in/cgst-tax-notification</td><td>03-12-26</td></tr>
+          <tr><td>57th Council recommendations</td><td>8 Oct 2026</td><td>Varies by instrument</td><td class="u">https://www.gstcouncil.gov.in/sites/default/files/2026-10/press_release_0.pdf</td><td>03-12-26</td></tr>
+          <tr><td>02-10/2026-CT(R), rate and RCM changes</td><td>27 Oct 2026</td><td>1 Nov 2026</td><td class="u">https://www.gstcouncil.gov.in/cgst-rate-notification</td><td>03-12-26</td></tr>
+          <tr><td>PIB FAQ-3 on the 56th Council</td><td>2025</td><td>Reference</td><td class="u">https://www.pib.gov.in/PressReleasePage.aspx?PRID=2168426</td><td>03-12-26</td></tr>
+        </tbody>
+      </table>
+
+      <div class="cols c3" style="margin-top:4px" data-an>
+        <div class="panel ok">
+          <h3>Most trusted</h3>
+          <p>Gazette notifications, the Finance Act and the Council release. A rate or date claim without one of these is labelled as inferred.</p>
+        </div>
+        <div class="panel tint">
+          <h3>Trusted with a label</h3>
+          <p>GSTN advisories and FAQs. They govern portal behaviour and explain practice, but they are not statutes.</p>
+        </div>
+        <div class="panel warn">
+          <h3>Corroboration only</h3>
+          <p>Big 4 and practitioner alerts. Used to locate an instrument, never as the sole basis for a date or rate.</p>
+        </div>
+      </div>
+    </div>
+    <div class="foot"><span class="src">Primary instruments only. Secondary commentary was used to locate instruments, never as the sole basis for a date or rate.</span><span class="pg">19</span></div>
+  </section>
+
+  <!-- 20 SOURCES 2 -->
+  <section class="slide" data-title="Sources: portal practice" data-section="Appendix">
+    <div class="kicker" data-an><span class="num">20</span> Sources, part two</div>
+    <h1 class="action" data-an style="--d:.05s">Portal practice is a source too. Label it <em>separately.</em></h1>
+    <div class="rule" data-an style="--d:.08s"></div>
+    <div class="body">
+      <table class="sources" data-an style="--d:.12s">
+        <thead><tr><th style="width:26%">Source</th><th style="width:10%">Date</th><th style="width:12%">Status</th><th>URL</th><th style="width:7%">Acc.</th></tr></thead>
+        <tbody>
+          <tr><td>GSTN e-invoice 30-day reporting advisory</td><td>2024</td><td>Portal rule, 1 Apr 2025</td><td class="u">https://einvoice1.gst.gov.in/Documents/advisory270325.pdf</td><td>03-12-26</td></tr>
+          <tr><td>GSTN IMS FAQs</td><td>2024</td><td>Portal guidance</td><td class="u">https://tutorial.gst.gov.in/downloads/news/final_faqs_on_ims_22_09_2024.pdf</td><td>03-12-26</td></tr>
+          <tr><td>GSTN IMS October 2025 changes</td><td>Oct 2025</td><td>Portal guidance</td><td class="u">https://tutorial.gst.gov.in/downloads/news/creative_faq_on_gstr9_for_24_25_dt_15_oct_25_v6_final.pdf</td><td>03-12-26</td></tr>
+          <tr><td>GSTN RSP valuation advisory</td><td>2025</td><td>Portal guidance, 1 Feb 2026</td><td class="u">https://tutorial.gst.gov.in/downloads/news/advisory_on_rsp_based_valuation_gstr-1_final_version.pdf</td><td>03-12-26</td></tr>
+          <tr><td>12/2024-CT, GSTR-1A</td><td>10 Jul 2024</td><td>In force, Jul 2024 period</td><td class="u">https://www.gstcouncil.gov.in/cgst-tax-notification</td><td>03-12-26</td></tr>
+          <tr><td>GSTAT (Procedure) Rules 2025</td><td>24 Apr 2025</td><td>In force; hearings from 16 Feb 2026</td><td class="u">https://www.gstcouncil.gov.in/</td><td>03-12-26</td></tr>
+          <tr><td>57th Council FAQs</td><td>2026</td><td>Clarification, not law</td><td class="u">https://www.gstcouncil.gov.in/faq</td><td>03-12-26</td></tr>
+          <tr><td>Instruction 02/2026-GST</td><td>30 Oct 2026</td><td>Administrative, Act unchanged</td><td class="u">https://www.gstcouncil.gov.in/cgst-tax-notification</td><td>03-12-26</td></tr>
+          <tr><td>Dhruva, 57th Council alert</td><td>2 Nov 2026</td><td>Secondary, corroboration</td><td class="u">https://www.dhruvaadvisors.com/wp-content/uploads/2026/11/57th-GST-Council-Meeting.pdf</td><td>03-12-26</td></tr>
+          <tr><td>KPMG, 57th Council flash</td><td>Oct 2026</td><td>Secondary, corroboration</td><td class="u">https://assets.kpmg.com/content/dam/kpmgsites/in/pdf/2026/10/KPMG-Flash-News-Recommendations-of-57th-GST-Council-meeting.pdf</td><td>03-12-26</td></tr>
+          <tr><td>EY, 57th Council alert</td><td>Oct 2026</td><td>Secondary, corroboration</td><td class="u">https://www.ey.com/content/dam/ey-unified-site/ey-com/en-in/technical/alerts-hub/documents/2026/10/ey-gst-council-meeting-key-changes-announced.pdf</td><td>03-12-26</td></tr>
+          <tr><td>Repository review</td><td>3 Dec 2026</td><td>Internal, read-only</td><td class="u">docs/01, docs/02, docs/04, docs/09, docs/13, docs/17, docs/21</td><td>03-12-26</td></tr>
+        </tbody>
+      </table>
+
+      <div class="cols c2" style="margin-top:4px">
+        <div class="panel tint" data-an style="--d:.22s">
+          <h3>How to read a claim</h3>
+          <div style="display:grid;grid-template-columns:1fr;gap:5px;font-size:11.2px;line-height:1.35">
+            <div><span class="tag solid">In force</span> Commenced on or before 3 December 2026.</div>
+            <div><span class="tag b">Notified</span> Has a future commencement date.</div>
+            <div><span class="tag y">Proposed</span> A recommendation or a Bill.</div>
+            <div><span class="tag">Administrative</span> An instruction or a portal rule.</div>
+          </div>
+        </div>
+        <div class="panel brick" data-an style="--d:.28s">
+          <h3>What is still uncertain</h3>
+          <p>The April 2027 return mechanism, the section 54(3) refund amendment, the section 17(5) relaxation and the e-way bill Act changes are not law. The deck labels them. They are not in the implementation critical path for 1 January 2027.</p>
+        </div>
+      </div>
+    </div>
+    <div class="foot"><span class="src">All URLs accessed 3 December 2026. Portal guidance is labelled separately from statutory instruments.</span><span class="pg">20</span></div>
+  </section>
+
+  <!-- 21 CLOSE -->
+  <section class="slide dark" data-title="Decision and next steps" data-section="Decision">
+    <div class="kicker" data-an><span class="num">21</span> Decision</div>
+    <h1 class="big" data-an style="--d:.05s;max-width:1100px">Approve the date,<br>not the <em>guess.</em></h1>
+    <div class="rule" data-an style="--d:.08s"></div>
+    <div class="body">
+      <div class="cols c2a" style="flex:1;align-items:center">
+        <div class="stack" style="justify-content:center">
+          <div data-an style="--d:.14s;border-top:1px solid #2B353D;padding-top:14px">
+            <div class="mono" style="font-size:10px;color:#8E9AA3;letter-spacing:.1em">NEXT THREE STEPS</div>
+            <div style="display:grid;grid-template-columns:34px 1fr;gap:10px;margin-top:12px;font-size:13px;line-height:1.45;color:#C9C2B4">
+              <div class="mono" style="color:#8FB4C8">01</div><div>Approve Phase 0 to Phase 2 and the <span class="mono" style="color:#EDE9DF">gst.rate_versions</span> flag.</div>
+              <div class="mono" style="color:#8FB4C8">02</div><div>Nominate the pilot company and its CA by 15 December 2026.</div>
+              <div class="mono" style="color:#8FB4C8">03</div><div>Freeze the item master on 18 December 2026 for the dry run.</div>
+            </div>
+          </div>
+          <div data-an style="--d:.24s;display:grid;grid-template-columns:repeat(3,1fr);gap:18px;border-top:1px solid #2B353D;padding-top:12px">
+            <div><div class="mono" style="font-size:20px;color:#EDE9DF">0</div><div class="tiny" style="color:#8E9AA3;margin-top:3px">old bills changed</div></div>
+            <div><div class="mono" style="font-size:20px;color:#EDE9DF">1</div><div class="tiny" style="color:#8E9AA3;margin-top:3px">resolver for every rate</div></div>
+            <div><div class="mono" style="font-size:20px;color:#EDE9DF">6</div><div class="tiny" style="color:#8E9AA3;margin-top:3px">weeks to the pilot</div></div>
+          </div>
+        </div>
+        <div data-an style="--d:.3s;border-left:1px solid #2B353D;padding-left:26px;display:flex;flex-direction:column;justify-content:center">
+          <div class="mono" style="font-size:10px;color:#8E9AA3;letter-spacing:.1em;margin-bottom:10px">SUCCESS LOOKS LIKE</div>
+          <div style="font-family:var(--serif);font-style:italic;font-size:20px;line-height:1.4;color:#EDE9DF;max-width:34ch">Every old bill reprints identically. Every new bill resolves by date. Every credit note links to its invoice. Every e-invoice has an IRN or a blocked post.</div>
+        </div>
+      </div>
+      <div data-an style="--d:.38s;border-top:1px solid #2B353D;padding-top:10px;display:flex;justify-content:space-between;gap:30px;font-size:10.5px;color:#8E9AA3">
+        <span>Crown Books / GST 2027 integration / 3 December 2026</span>
+        <span class="mono">THE RATE HAS A DATE</span>
+      </div>
+    </div>
+    <div class="foot"><span class="src">Synthetic amounts and counts. No client data. Legal positions as at 3 December 2026.</span><span class="pg">21</span></div>
+  </section>
+
+</div>
+
+<div class="nav" aria-label="Slide navigation">
+  <button id="prevBtn" type="button" aria-label="Previous slide">&#8592;</button>
+  <button id="agendaBtn" type="button" aria-label="Slide index">&#9776;</button>
+  <button id="nextBtn" type="button" aria-label="Next slide">&#8594;</button>
+</div>
+
+<div class="agenda" id="agenda" role="dialog" aria-modal="true" aria-label="Slide index">
+  <h2>Slide index</h2>
+  <div class="g" id="agendaList"></div>
+  <div class="hint">Click a slide to jump. Press G or Escape to close.</div>
+</div>
+
+<script>
+(function(){
+  document.documentElement.classList.add('js');
+  var stage = document.getElementById('stage');
+  var slides = Array.prototype.slice.call(document.querySelectorAll('.slide'));
+  var agenda = document.getElementById('agenda');
+  var agendaList = document.getElementById('agendaList');
+  var progress = document.getElementById('progress');
+  var sectionLabel = document.getElementById('sectionLabel');
+  var current = 0;
+  var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  function fit(){
+    var s = Math.min(window.innerWidth / 1600, window.innerHeight / 900);
+    stage.style.transform = 'translate(-50%, -50%) scale(' + s + ')';
+  }
+  window.addEventListener('resize', fit);
+  fit();
+
+  function go(n){
+    current = Math.max(0, Math.min(slides.length - 1, n));
+    slides.forEach(function(s){ s.classList.remove('on'); });
+    var s = slides[current];
+    s.classList.add('on');
+    progress.style.width = ((current + 1) / slides.length * 100) + '%';
+    sectionLabel.textContent = s.getAttribute('data-section') || 'GST 2027 integration';
+    try { history.replaceState(null, '', '#' + (current + 1)); } catch (err) { /* file protocol */ }
+  }
+  function next(){ go(current + 1); }
+  function prev(){ go(current - 1); }
+
+  document.getElementById('nextBtn').addEventListener('click', function(e){ e.stopPropagation(); next(); });
+  document.getElementById('prevBtn').addEventListener('click', function(e){ e.stopPropagation(); prev(); });
+  document.getElementById('agendaBtn').addEventListener('click', function(e){ e.stopPropagation(); agenda.classList.toggle('on'); });
+
+  document.addEventListener('keydown', function(e){
+    if ((e.key === 'Enter' || e.key === ' ') && e.target.closest('button, a, input, textarea, select')) return;
+    if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ' || e.key === 'Enter'){ e.preventDefault(); if (agenda.classList.contains('on')) return; next(); }
+    else if (e.key === 'ArrowLeft' || e.key === 'PageUp' || e.key === 'Backspace'){ e.preventDefault(); prev(); }
+    else if (e.key === 'g' || e.key === 'G'){ agenda.classList.toggle('on'); }
+    else if (e.key === 'Escape'){ agenda.classList.remove('on'); }
+    else if (e.key === 'Home'){ go(0); }
+    else if (e.key === 'End'){ go(slides.length - 1); }
+  });
+
+  document.addEventListener('click', function(e){
+    if (e.target.closest('.nav') || e.target.closest('.agenda')) return;
+    next();
+  });
+
+  var x0 = null;
+  window.addEventListener('touchstart', function(e){ x0 = e.touches[0].clientX; }, {passive: true});
+  window.addEventListener('touchend', function(e){
+    if (x0 === null) return;
+    var d = e.changedTouches[0].clientX - x0;
+    if (Math.abs(d) > 50){ d < 0 ? next() : prev(); }
+    x0 = null;
+  }, {passive: true});
+
+  slides.forEach(function(s, i){
+    var b = document.createElement('button');
+    b.innerHTML = '<i>' + String(i + 1).padStart(2, '0') + '</i><span>' + (s.getAttribute('data-title') || '') + '</span>';
+    b.addEventListener('click', function(){ agenda.classList.remove('on'); go(i); });
+    agendaList.appendChild(b);
+  });
+
+  var start = parseInt((location.hash || '').replace('#', ''), 10);
+  go(isNaN(start) ? 0 : start - 1);
+})();
+</script>
+</body>
+</html>
