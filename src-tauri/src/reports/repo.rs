@@ -288,17 +288,17 @@ ledger_balance(id, name, group_id, type, debit_minor, credit_minor) AS (
          CASE WHEN a.opening_balance_side = 'CREDIT' THEN a.opening_balance_minor ELSE 0 END
            + COALESCE(SUM(CASE WHEN v.id IS NOT NULL THEN l.credit_minor ELSE 0 END), 0)
   FROM accounts a
-  LEFT JOIN ledger_lines l ON l.account_id = a.id
+  LEFT JOIN ledger_lines l ON l.account_id = a.id AND l.company_id = ?1
   LEFT JOIN vouchers v ON v.id = l.voucher_id AND v.status = 'POSTED'
     AND (?3 IS NULL OR v.voucher_date BETWEEN ?3 AND ?4)
   WHERE a.company_id = ?1
   GROUP BY a.id
 ),
-rollup(group_id, debit_minor, credit_minor) AS (
-  SELECT c.ancestor_id, SUM(b.debit_minor), SUM(b.credit_minor)
+rollup(group_id, type, debit_minor, credit_minor) AS (
+  SELECT c.ancestor_id, b.type, SUM(b.debit_minor), SUM(b.credit_minor)
   FROM closure c
   JOIN ledger_balance b ON b.group_id = c.descendant_id
-  GROUP BY c.ancestor_id
+  GROUP BY c.ancestor_id, b.type
 )
 SELECT r.is_group, r.id, r.group_id, r.name, r.group_name, r.type, r.depth,
        r.debit_minor, r.credit_minor, r.rollup_debit_minor, r.rollup_credit_minor
@@ -313,7 +313,7 @@ FROM (
 
   UNION ALL
 
-  SELECT 1, NULL, t.id, t.name, t.name, t.nature, t.depth,
+  SELECT 1, NULL, t.id, t.name, t.name, r.type, t.depth,
          0, 0, r.debit_minor, r.credit_minor, t.sort_path
   FROM tree t
   JOIN rollup r ON r.group_id = t.id

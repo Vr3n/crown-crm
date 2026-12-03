@@ -482,7 +482,7 @@ const ITEM_SELECT: &str = "SELECT i.id, i.name, i.sku, i.hsn_sac, i.uom_id, i.gs
          SELECT SUM(m.qty_in_e4 - m.qty_out_e4)
          FROM stock_movements m
          JOIN vouchers v ON v.id = m.voucher_id AND v.status = 'POSTED'
-         WHERE m.item_id = i.id
+         WHERE m.item_id = i.id AND m.company_id = i.company_id
        ), 0) AS stock_qty,
        i.cess_rate_bps, i.sale_price_includes_tax, i.purchase_price_includes_tax
      FROM items i
@@ -835,9 +835,9 @@ WITH RECURSIVE tree(
   SELECT g.id, g.name, g.parent_id, g.nature, g.sort_order, g.is_system,
          g.is_active, t.depth + 1,
          t.sort_path || '.' || printf('%08d.%08d', g.sort_order, g.id)
-  FROM account_groups g
-  JOIN tree t ON g.parent_id = t.id
-  WHERE g.company_id = ?1 AND t.depth < ?2
+  FROM tree t
+  CROSS JOIN account_groups g ON g.parent_id = t.id AND g.company_id = ?1
+  WHERE t.depth < ?2
 )
 SELECT t.id, t.name, t.parent_id, t.nature, t.sort_order, t.is_system,
        t.is_active, t.depth,
@@ -1292,9 +1292,9 @@ WITH RECURSIVE tree(id, name, parent_id, is_active, depth, sort_path) AS (
 
   SELECT g.id, g.name, g.parent_id, g.is_active, t.depth + 1,
          t.sort_path || '.' || printf('%08d', g.id)
-  FROM stock_groups g
-  JOIN tree t ON g.parent_id = t.id
-  WHERE g.company_id = ?1 AND t.depth < ?2
+  FROM tree t
+  CROSS JOIN stock_groups g ON g.parent_id = t.id AND g.company_id = ?1
+  WHERE t.depth < ?2
 )
 SELECT t.id, t.name, t.parent_id, t.is_active, t.depth,
        (SELECT COUNT(*) FROM items i
@@ -1605,7 +1605,7 @@ const ACCOUNT_SELECT: &str = "SELECT a.id, a.name, g.name AS group_name, a.type,
          SELECT SUM(l.debit_minor - l.credit_minor)
          FROM ledger_lines l
          JOIN vouchers v ON v.id = l.voucher_id AND v.status = 'POSTED'
-         WHERE l.account_id = a.id
+         WHERE l.account_id = a.id AND l.company_id = a.company_id
        ), 0) AS balance_minor
      FROM accounts a
      JOIN account_groups g ON g.id = a.group_id";

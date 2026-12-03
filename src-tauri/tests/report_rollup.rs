@@ -174,6 +174,62 @@ fn trial_balance_rolls_a_ledger_into_every_ancestor_once() {
 }
 
 #[test]
+fn balance_sheet_splits_a_group_by_account_type() {
+    let mut app = Harness::new("report-rollup-mixed");
+    app.setup_company("Mixed Books", "27");
+
+    let group_rows = app.call("accounts:groups", Value::Null);
+    let groups = rows(&group_rows);
+    let duties = groups
+        .iter()
+        .find(|group| group["name"] == json!("Duties and Taxes"))
+        .expect("the seeded Duties and Taxes group");
+
+    app.call(
+        "accounts:create",
+        json!({
+            "name": "Input CGST Test",
+            "groupId": duties["id"],
+            "type": "ASSET",
+            "openingBalanceMinor": 100_000,
+            "openingBalanceSide": "DEBIT"
+        }),
+    );
+    app.call(
+        "accounts:create",
+        json!({
+            "name": "Output CGST Test",
+            "groupId": duties["id"],
+            "type": "LIABILITY",
+            "openingBalanceMinor": 250_000,
+            "openingBalanceSide": "CREDIT"
+        }),
+    );
+
+    let balance = app.call(
+        "reports:balanceSheet",
+        json!({ "from": "2026-04-01", "to": "2027-03-31" }),
+    );
+    let assets = rows(&balance["assets"]);
+    let liabilities = rows(&balance["liabilities"]);
+
+    let asset_group = find(assets, "Duties and Taxes");
+    let liability_group = find(liabilities, "Duties and Taxes");
+    assert_eq!(asset_group["type"], json!("ASSET"));
+    assert_eq!(asset_group["rollupDebitMinor"], json!(100_000));
+    assert_eq!(liability_group["type"], json!("LIABILITY"));
+    assert_eq!(liability_group["rollupCreditMinor"], json!(250_000));
+
+    assert!(assets.iter().any(|row| row["name"] == json!("Input CGST Test")));
+    assert!(liabilities
+        .iter()
+        .any(|row| row["name"] == json!("Output CGST Test")));
+    assert_eq!(balance["totalAssetsMinor"], json!(100_000));
+    assert_eq!(balance["totalLiabilitiesMinor"], json!(250_000));
+    assert_eq!(balance["differenceMinor"], json!(-150_000));
+}
+
+#[test]
 fn profit_and_loss_rolls_up_without_changing_the_totals() {
     let mut app = Harness::new("report-rollup-pnl");
     app.setup_company("Rollup Books", "27");
