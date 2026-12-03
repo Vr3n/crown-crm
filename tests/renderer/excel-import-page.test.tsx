@@ -154,6 +154,60 @@ describe('Excel importer page', () => {
     expect(screen.getByRole('button', { name: /import 1 purchase bill/i })).toBeInTheDocument()
   })
 
+  it('reads a Tally print register through the upload input and shows the adapter note', async () => {
+    const user = userEvent.setup()
+    const file = xlsxFile(
+      [
+        {
+          name: 'Bill 1',
+          rows: [
+            ['Tax Invoice Original - Buyers Copy'],
+            ['Crown Info Tech', null, null, 'Invoice No.', null, null, 'Dated'],
+            ['Address', null, null, 'T-1', null, null, '05.04.2026'],
+            ['Address', null, null, 'Delivery Note', null, null, 'Mode of Payment'],
+            ['Address', null, null, null, null, null, null],
+            ['Pin', null, null, 'Supplier Ref.', null, null, 'Other Reference'],
+            ['Phone', null, null, null, null, null, null],
+            ['GST/UIN NO: 27ABQPP9226J1ZX', null, null, 'Buyer Order No.', null, null, 'Dated'],
+            ['Buyer:', null, null, null, null, null, null],
+            ['Sharma Traders', null, null, 'Despatch Doc No.', null, null, 'Delivery Note Date'],
+            ['Address line 1', null, null, null, null, null, null],
+            ['Address line 2', null, null, 'Despatched Through', null, null, 'Terms of Delivery'],
+            ['Address line 3', null, null, null, null, null, null],
+            ['State Code : Maharashtra - 27', null, null, 'Place of Delivery', null, null, null],
+            ['Mob', null, null, null, null, null, null],
+            ["BUYER'S GST NO:", null, null, null, null, null, null],
+            ['27AABCS1234C1ZX', null, null, null, null, null, null],
+            ['S.N', 'Description of Goods', 'HSN NO.', 'QTY', 'RATE', null, 'Amount'],
+            [1, 'SSD 256GB', 8523, 1, null, 100, 100],
+            [null, null, null, 'CGST', 9, '%', 9],
+            [null, null, null, 'SGST', 9, '%', 9],
+            [null, null, null, 'Total', null, 118, 118]
+          ]
+        }
+      ],
+      'synthetic-tally-2026-27.xlsx'
+    )
+
+    renderPage()
+    await user.upload(screen.getByLabelText('Choose an Excel file'), file)
+    await screen.findByRole('heading', { name: 'Sheet and range' })
+    expect(screen.getByText('Tally print register')).toBeInTheDocument()
+    expect(
+      screen.getByText(/Combined 1 invoice sheet into one register of 1 bill/i)
+    ).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: /Tally register/ })).toBeInTheDocument()
+    expect(screen.getByText(/1 data row/)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /map columns/i }))
+    await screen.findByRole('heading', { name: 'Match your columns' })
+    await user.click(screen.getByRole('button', { name: /check rows/i }))
+    expect(
+      await screen.findByRole('heading', { name: 'Purchase bills to create' })
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /import 1 purchase bill/i })).toBeInTheDocument()
+  })
+
   it('sets aside a bill dated outside the file year until it is moved or discarded', async () => {
     const user = userEvent.setup()
     renderPage()

@@ -135,6 +135,8 @@ describe('financial year detection', () => {
   it('reads the year shapes a file name may carry', () => {
     expect(financialYearFromFileName('synthetic-bills-2024-25.xlsx')).toBe('2024-25')
     expect(financialYearFromFileName('sales 2025-26.xlsx')).toBe('2025-26')
+    expect(financialYearFromFileName('2025-26CROWNinfotechGS BILL.xlsx')).toBe('2025-26')
+    expect(financialYearFromFileName('2026-27CROWNinfotechGS BILL.xlsx')).toBe('2026-27')
     expect(financialYearFromFileName('bills APRIL 2019.xlsx')).toBe('2019-20')
     expect(financialYearFromFileName('JANUARY-18.xlsx')).toBe('2017-18')
     expect(financialYearFromFileName('DECEMBER-17.xlsx')).toBe('2017-18')
@@ -275,7 +277,7 @@ describe('building a purchase plan', () => {
   it('derives an inter-state purchase from the GSTIN when no place of supply is mapped', () => {
     const rows: CellValue[][] = [
       ['Bill No', 'Date', 'Supplier', 'Supplier GSTIN', 'Item', 'Qty', 'Rate', 'GST %'],
-      ['D-1', '05-04-2026', 'Delhi Supplies', '07AABCD1234E1Z5', 'SSD 256GB', 1, 100, 18]
+      ['D-1', '05-04-2026', 'Delhi Supplies', '07AABCD1234E1ZA', 'SSD 256GB', 1, 100, 18]
     ]
     const plan = planFor(
       { name: 'Interstate', rows, rowCount: rows.length, colCount: 8 },
@@ -678,3 +680,48 @@ describe('importing the account group tree', () => {
     expect(bank[0].issues.some((issue) => issue.code === 'GROUP_DUPLICATE_SOURCE')).toBe(true)
   })
 })
+
+describe('GSTIN check digit and place of supply priority', () => {
+  function flat(rows: CellValue[][]): SheetData {
+    return { name: 'Flat', rows, rowCount: rows.length, colCount: rows[0].length }
+  }
+
+  it('lets a mapped place of supply beat the GSTIN state', () => {
+    const rows: CellValue[][] = [
+      ['Bill No', 'Date', 'Supplier', 'Supplier GSTIN', 'Place of Supply', 'Item', 'Qty', 'Rate', 'GST %'],
+      ['M-1', '05-04-2026', 'Maharashtra Buyer', '23AAPFU0939F1Z3', '27', 'SSD 256GB', 1, 100, 18]
+    ]
+    const bill = planFor(flat(rows), 'PURCHASE').bills[0]
+    expect(bill.placeOfSupply).toBe('27')
+    expect(bill.cgstMinor).toBeGreaterThan(0)
+    expect(bill.igstMinor).toBe(0)
+  })
+
+  it('warns and drops a GSTIN with a bad check digit from party creation', () => {
+    const rows: CellValue[][] = [
+      ['Bill No', 'Date', 'Supplier', 'Supplier GSTIN', 'Item', 'Qty', 'Rate', 'GST %'],
+      ['G-1', '05-04-2026', 'Bad GSTIN Co', '27AAPFU0939F1ZW', 'SSD 256GB', 1, 100, 18]
+    ]
+    const plan = planFor(flat(rows), 'PURCHASE')
+    expect(plan.canImport).toBe(true)
+    expect(plan.issues.some((issue) => issue.code === 'GSTIN_CHECKSUM')).toBe(true)
+    expect(plan.issues.find((issue) => issue.code === 'GSTIN_CHECKSUM')?.message).toContain(
+      '27AAPFU0939F1ZW'
+    )
+    expect(plan.bills[0].partyGstin).toBeNull()
+    expect(plan.newParties[0].gstin).toBeNull()
+  })
+
+  it('does not fail party creation for a 14-character GSTIN', () => {
+    const rows: CellValue[][] = [
+      ['Bill No', 'Date', 'Supplier', 'Supplier GSTIN', 'Item', 'Qty', 'Rate', 'GST %'],
+      ['G-2', '05-04-2026', 'Short GSTIN Co', '27AAPFU0939F1Z', 'SSD 256GB', 1, 100, 18]
+    ]
+    const plan = planFor(flat(rows), 'PURCHASE')
+    expect(plan.canImport).toBe(true)
+    expect(plan.issues.some((issue) => issue.code === 'GSTIN_INVALID')).toBe(true)
+    expect(plan.bills[0].partyGstin).toBeNull()
+    expect(plan.newParties[0].gstin).toBeNull()
+  })
+})
+

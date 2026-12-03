@@ -155,7 +155,8 @@ export function ExcelImportPage({
       fileFy: state.fileFy,
       outOfFyChoices: state.outOfFyChoices,
       sourceGroups,
-      existingGroups: groupsQuery.data
+      existingGroups: groupsQuery.data,
+      sourceIssues: state.file?.sourceIssues
     })
     logger.info('import', 'plan.built', {
       target: state.target,
@@ -188,6 +189,7 @@ export function ExcelImportPage({
     companyState,
     roundOffMode,
     sourceGroups,
+    state.file?.sourceIssues,
     sheet
   ])
 
@@ -747,6 +749,7 @@ export function ExcelImportPage({
               range={state.selection}
               headerRow={state.headerRow}
               fileFy={state.fileFy}
+              notes={state.file?.notes ?? []}
               onSelectSheet={(name) => dispatch({ type: 'SELECT_SHEET', sheetName: name })}
               onRangeChange={(range) => dispatch({ type: 'SET_RANGE', range })}
               onHeaderRowChange={(headerRow) => dispatch({ type: 'SET_HEADER_ROW', headerRow })}

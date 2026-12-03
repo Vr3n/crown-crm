@@ -1,5 +1,6 @@
 import type { AccountGroupRow, ItemRow, PartyRow } from '../contracts/masters'
 import type { PostVoucherInput } from '../contracts/vouchers'
+import { isGstinChecksumValid } from '../gstin'
 import { applyBps, roundHalfUpDiv, splitInclusivePrice } from '../price'
 import { autoMap } from './automap'
 import { financialYearOfDate } from './financial-year'
@@ -54,6 +55,8 @@ export interface BuildPlanInput {
   sourceGroups?: SourceGroup[]
   /** The company's groups, so a duplicate name is reused instead of created. */
   existingGroups?: AccountGroupRow[]
+  /** Findings from the workbook adapter, keyed by 1-based row. */
+  sourceIssues?: RowIssue[]
 }
 
 const GSTIN_PATTERN = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z]$/
@@ -156,10 +159,16 @@ function addIssue(issues: RowIssue[], issue: RowIssue): void {
 }
 
 function parseRows(input: BuildPlanInput, itemIndex: Map<string, ItemRow>): ParsedRow[] {
-  const { rows, range, headerRow, mapping, target } = input
+  const { rows, range, headerRow, mapping, target, sourceIssues = [] } = input
   const start = headerRow === null ? range.startRow : headerRow + 1
   const parsed: ParsedRow[] = []
   const today = todayIso()
+  const sourceIssuesByRow = new Map<number, RowIssue[]>()
+  for (const issue of sourceIssues) {
+    const list = sourceIssuesByRow.get(issue.rowNumber) ?? []
+    list.push(issue)
+    sourceIssuesByRow.set(issue.rowNumber, list)
+  }
 
   for (let rowIndex = start; rowIndex <= range.endRow; rowIndex += 1) {
     const row = rows[rowIndex] ?? []
@@ -167,6 +176,7 @@ function parseRows(input: BuildPlanInput, itemIndex: Map<string, ItemRow>): Pars
 
     const rowNumber = rowIndex + 1
     const issues: RowIssue[] = []
+    for (const issue of sourceIssuesByRow.get(rowNumber) ?? []) addIssue(issues, issue)
 
     const billNoRaw = cellText(read(row, mapping, 'billNo'))
     const date = parseDateCell(read(row, mapping, 'date'))
@@ -241,7 +251,7 @@ function parseRows(input: BuildPlanInput, itemIndex: Map<string, ItemRow>): Pars
       addIssue(issues, {
         rowNumber,
         field: 'partyGstin',
-        severity: 'error',
+        severity: 'warning',
         code: 'GSTIN_TOO_LONG',
         message: `"${partyGstin}" is longer than a 15 character GSTIN.`,
         fix: 'Shorten the GSTIN to 15 characters, or clear it and match the party by name.'
@@ -253,6 +263,15 @@ function parseRows(input: BuildPlanInput, itemIndex: Map<string, ItemRow>): Pars
         severity: 'warning',
         code: 'GSTIN_INVALID',
         message: `"${partyGstin}" does not look like a 15 character GSTIN.`,
+        fix: 'Check the GSTIN, or clear it and match the party by name.'
+      })
+    } else if (partyGstin && !isGstinChecksumValid(partyGstin)) {
+      addIssue(issues, {
+        rowNumber,
+        field: 'partyGstin',
+        severity: 'warning',
+        code: 'GSTIN_CHECKSUM',
+        message: `"${partyGstin}" has an invalid GSTIN check digit.`,
         fix: 'Check the GSTIN, or clear it and match the party by name.'
       })
     }
@@ -667,9 +686,15 @@ export function buildPlan(input: BuildPlanInput): ImportPlan {
     }
 
     const partyName = first.partyName
-    const partyGstin = groupGstin
+    const printedPartyGstin = groupGstin
+    const partyGstin =
+      printedPartyGstin &&
+      GSTIN_PATTERN.test(printedPartyGstin) &&
+      isGstinChecksumValid(printedPartyGstin)
+        ? printedPartyGstin
+        : null
     const keyForParty = partyKey(partyName, partyGstin)
-    let party = findParty(parties, partyName, partyGstin, target)
+    let party = findParty(parties, partyName, printedPartyGstin, target)
     let partyAction: ImportBill['partyAction'] = party ? 'matched' : 'unresolved'
     const override = partyResolutions[keyForParty]
 
@@ -713,7 +738,7 @@ export function buildPlan(input: BuildPlanInput): ImportPlan {
       }
     }
 
-    const gstinState = stateFromGstin(groupGstin)
+    const gstinState = stateFromGstin(printedPartyGstin)
     const mappedPlace = groupRows.find((row) => row.placeOfSupply)?.placeOfSupply ?? null
     const placeOfSupply = mappedPlace ?? gstinState ?? party?.stateCode ?? companyStateCode
     const intraState = placeOfSupply === companyStateCode

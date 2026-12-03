@@ -21,9 +21,18 @@ export interface SheetData {
   colCount: number
 }
 
+export interface WorkbookNote {
+  code: string
+  message: string
+}
+
 export interface WorkbookData {
   fileName: string
   sheets: SheetData[]
+  /** How a Tally print register was adapted, shown on the range step. */
+  notes?: WorkbookNote[]
+  /** Bill-level and line-level findings from the adapter, merged by row. */
+  sourceIssues?: RowIssue[]
 }
 
 /** Inclusive, zero-based, absolute to the sheet. */

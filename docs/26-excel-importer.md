@@ -387,7 +387,7 @@ button label and the disabled reason read from the same rule.
 | `GST_MISSING`             | Warning  | The GST column is not mapped. Every line will post at 0%.            | Map the GST column, or confirm 0%.                         |
 | `GST_BLANK`               | Warning  | The GST cell is blank and the item is not in the master.             | Fill the cell, or map the item.                            |
 | `TOTAL_ZERO`              | Error    | The bill total is zero.                                              | Check the rate and discount.                               |
-| `GSTIN_TOO_LONG`          | Error    | The GSTIN is longer than 15 characters.                              | Shorten it, or clear it and match by name.                 |
+| `GSTIN_TOO_LONG`          | Warning  | The GSTIN is longer than 15 characters.                              | Shorten it, or clear it and match by name.                 |
 | `HSN_TOO_LONG`            | Error    | The HSN or SAC is longer than 20 characters.                         | Shorten it.                                                |
 | `UOM_TOO_LONG`            | Error    | The unit is longer than 20 characters.                               | Shorten it.                                                |
 | `BILL_NO_TOO_LONG`        | Error    | The bill number is longer than its limit.                            | Shorten it.                                                |
@@ -406,6 +406,12 @@ button label and the disabled reason read from the same rule.
 
 A blocking error is only used when the books cannot accept the row. Everything
 else is a warning with a stated consequence.
+
+A GSTIN that fails the length, format or check digit is a warning, not a block.
+The plan passes `null` to party creation and keeps the printed value in the
+message, so a 14, 15 or 16 character typo cannot fail the post. The check digit
+lives in `src/shared/gstin.ts`; a value that looks right but has a bad check
+digit raises `GSTIN_CHECKSUM`.
 
 ## 8. Posting model
 
@@ -664,3 +670,18 @@ start number. Shifted bills do count, as they are imported.
 - `tests/renderer/excel-import-page.test.tsx` uploads a 2024-25 file with a
   2025-04-02 bill, checks the panel and the disabled import, then moves and
   discards the bill and checks the plan changes.
+
+## 15. Tally print registers
+
+The client's sales register is not a flat table. It is one printed tax invoice per sheet, with the bill number, date, party, GSTIN and state in a header block, and GST only in the footer. `src/shared/excel-import/tally.ts` adapts that shape to the register the importer already reads.
+
+- `isTallyRegister(workbook)` is true only when a sheet has a line header with Description of Goods, HSN, QTY, RATE and Amount, and Invoice No. in the first five rows. The flat sample and the template are never transformed.
+- `transformTallyRegister(workbook)` returns one synthetic sheet named `Tally register`, with one row per invoice line. Every row repeats the bill number, date, party, GSTIN, place of supply and the footer GST rate, so range, auto-map, plan, review and posting work unchanged.
+- The first print copy is read. The line scan stops at the first CGST/SGST/IGST/Total footer, so Duplicate and Triplicate blocks are ignored.
+- A single-rate bill puts the rate in the GST column. A bill with two distinct footer rates leaves the column blank and raises a blocking `RATE_MIXED`; the source must be fixed.
+- A sheet titled Proforma Invoice, Debit Note, Credit Note, Delivery Challan or Bill of Supply is skipped, not posted as a sale.
+- Place of supply prefers the delivery state. The buyer state line and the delivery block are matched against a state/UT name map, with a locality hint for the older layouts that print no state name. Self pickup or ex-Virar falls back to the GSTIN state and raises `POS_AMBIGUOUS`. A printed state name and code that disagree raise `STATE_NAME_MISMATCH`, and the code wins.
+- A printed amount that differs from quantity x rate by more than one paisa sets the rate to amount / quantity and raises `LINE_AMOUNT_DRIFT`. A blank quantity with an amount becomes quantity 1 at the printed amount and raises `QTY_DEFAULTED`.
+- Source warnings are `HSN_FORMAT`, `HSN_MISSING_B2B`, `GSTIN_CHECKSUM`, `BILL_NO_IS_DATE`, `BILL_NO_REUSED`, `ZERO_VALUE_LINE`, `POS_AMBIGUOUS`, `STATE_NAME_MISMATCH`, `LINE_AMOUNT_DRIFT` and `QTY_DEFAULTED`. They do not block. `RATE_MIXED` is an error.
+- The adapter is called from `readWorkbookFile`, not `readWorkbook`, so the sample and the unit tests stay raw.
+- `tests/dev/tally-corpus.test.ts` runs only with `CROWN_BILLS_DIR`. It reads the client workbooks, transforms each, and asserts no throw, one sheet per register, more than 1,700 bills, two skipped proformas and two mixed-rate bills. It is skipped in CI.

@@ -1,5 +1,5 @@
 const ISO_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/
-const FY_LABEL_PATTERN = /\b(\d{4})-(\d{2})\b/
+const FY_LABEL_PATTERN = /(?<!\d)(\d{4})-(\d{2})(?!\d)/
 const BARE_YEAR_PATTERN = /\b(19|20)\d{2}\b(?![-/.]\d)/
 const MONTH_YEAR_PATTERN =
   /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)[\s._/-]+(\d{2,4})\b/i

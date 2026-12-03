@@ -1,5 +1,6 @@
 import { fieldsFor } from '@shared/excel-import/fields'
 import { cellText } from '@shared/excel-import/parse'
+import { isTallyRegister, transformTallyRegister } from '@shared/excel-import/tally'
 import type { CellValue, ImportTarget, SheetData, WorkbookData } from '@shared/excel-import/types'
 
 /**
@@ -65,7 +66,8 @@ export async function readWorkbook(buffer: ArrayBuffer, fileName: string): Promi
 
 export async function readWorkbookFile(file: File): Promise<WorkbookData> {
   const buffer = await file.arrayBuffer()
-  return readWorkbook(buffer, file.name)
+  const workbook = await readWorkbook(buffer, file.name)
+  return isTallyRegister(workbook) ? transformTallyRegister(workbook) : workbook
 }
 
 /** A template with the field labels as headers and one example row. */

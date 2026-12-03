@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Grid3X3, Table2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { cellText, columnLetter, rangeAddress } from '@shared/excel-import/parse'
-import type { CellRange, CellValue, SheetData } from '@shared/excel-import/types'
+import type { CellRange, CellValue, SheetData, WorkbookNote } from '@shared/excel-import/types'
 
 const MAX_ROWS = 80
 const MAX_COLS = 24
@@ -219,6 +219,7 @@ export function RangeStep({
   range,
   headerRow,
   fileFy,
+  notes,
   onSelectSheet,
   onRangeChange,
   onHeaderRowChange,
@@ -229,6 +230,7 @@ export function RangeStep({
   range: CellRange
   headerRow: number | null
   fileFy: string
+  notes?: WorkbookNote[]
   onSelectSheet: (name: string) => void
   onRangeChange: (range: CellRange) => void
   onHeaderRowChange: (row: number) => void
@@ -261,6 +263,18 @@ export function RangeStep({
           {rangeAddress(range)}
         </span>
       </div>
+
+      {notes && notes.length > 0 ? (
+        <div role="status" className="border-b border-border bg-accent-soft/30 px-4 py-2">
+          <p className="text-[0.75rem] font-medium text-info">Tally print register</p>
+          <ul className="mt-0.5 space-y-0.5 text-[0.75rem] leading-snug text-muted-foreground">
+            {notes.slice(0, 6).map((note) => (
+              <li key={`${note.code}-${note.message}`}>{note.message}</li>
+            ))}
+            {notes.length > 6 ? <li>and {notes.length - 6} more notes.</li> : null}
+          </ul>
+        </div>
+      ) : null}
 
       <div className="border-b border-border px-4 py-2">
         <div className="flex flex-wrap gap-1" role="tablist" aria-label="Workbook sheets">
