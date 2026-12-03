@@ -416,9 +416,23 @@ try {
 
   await evaluate('(() => { setTimeout(() => location.reload(), 50); return true })()')
   await sleep(1500)
+  text = await waitForText(['Bring your books with you'])
+  check('the first-run import question shows', text.includes('Bring your books with you'))
+  const blankBooks = await evaluate(`(() => {
+    const button = [...document.querySelectorAll('button')]
+      .find((candidate) => candidate.textContent.includes('Start with blank books'))
+    if (!button) return 'missing'
+    button.click()
+    return 'clicked'
+  })()`)
+  check('the blank-books choice opens the wizard', blankBooks === 'clicked', String(blankBooks))
   text = await waitForText(['Number your vouchers'])
   check('the session is restored and the wizard shows', text.includes('Number your vouchers'))
   check('the setup screen is gone', !text.includes('Set up the books'))
+  check(
+    'the numbering table mounts',
+    await waitFor("document.querySelector('main table') !== null", 15_000)
+  )
 
   // Save through the wizard itself: its own submit updates the cached company
   // profile before navigating, which is exactly what a real first run does.
@@ -435,6 +449,13 @@ try {
     JSON.stringify(numberingWidth)
   )
 
+  check(
+    'the wizard save button is enabled',
+    await waitFor(
+      "(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === 'Save numbering'); return Boolean(b) && !b.disabled })()",
+      20_000
+    )
+  )
   check('the wizard save button is present', (await clickButton('Save numbering')) === 'clicked')
   text = await waitForText(['where the books stand today'], 25_000)
   check('the dashboard renders for the signed-in owner', text.includes(COMPANY), text.replace(/\s+/g, ' ').slice(0, 220))
