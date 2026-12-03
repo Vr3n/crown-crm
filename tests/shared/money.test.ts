@@ -196,6 +196,13 @@ describe('formatMinor', () => {
   it('formats 24525 INR containing "245.25"', () => {
     expect(formatMinor(24525, 'INR')).toContain('245.25')
   })
+
+  it('returns the same string on repeat calls and keeps currencies apart', () => {
+    const first = formatMinor(24525, 'INR')
+    expect(formatMinor(24525, 'INR')).toBe(first)
+    expect(formatMinor(24525, 'USD')).not.toBe(first)
+    expect(formatMinor(24525, 'USD')).toContain('245.25')
+  })
 })
 
 describe('Invariant: parseToMinor ∘ minorToMajor round-trip', () => {

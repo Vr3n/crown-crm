@@ -32,12 +32,16 @@ export function Sidebar(): React.JSX.Element {
     if (!main) return
 
     const update = (): void => {
-      setScroll(
-        scrollEdge({
-          scrollTop: main.scrollTop,
-          scrollHeight: main.scrollHeight,
-          clientHeight: main.clientHeight
-        })
+      const next = scrollEdge({
+        scrollTop: main.scrollTop,
+        scrollHeight: main.scrollHeight,
+        clientHeight: main.clientHeight
+      })
+      // A scroll fires many times a second; most of them do not change either
+      // flag. Returning the current state lets React bail out instead of
+      // re-rendering the whole navigation rail on every frame.
+      setScroll((current) =>
+        current.canScroll === next.canScroll && current.atBottom === next.atBottom ? current : next
       )
     }
 

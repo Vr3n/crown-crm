@@ -139,6 +139,25 @@ export function parseToMinor(input: string, code: CurrencyCode): number | undefi
 }
 
 /**
+ * Formatter cache. Constructing an `Intl.NumberFormat` costs more than
+ * formatting with one, and a report cell formats on every render, so the same
+ * formatter is reused per locale and currency. The instance is immutable and
+ * keyed by both arguments, so a cached formatter cannot leak one currency's
+ * symbol into another.
+ */
+const MONEY_FORMATTERS = new Map<string, Intl.NumberFormat>()
+
+function moneyFormatter(locale: string, code: CurrencyCode): Intl.NumberFormat {
+  const key = `${locale}\u0000${code}`
+  let formatter = MONEY_FORMATTERS.get(key)
+  if (!formatter) {
+    formatter = new Intl.NumberFormat(locale, { style: 'currency', currency: code })
+    MONEY_FORMATTERS.set(key, formatter)
+  }
+  return formatter
+}
+
+/**
  * Format minor units for display using Intl.NumberFormat (exact string).
  *
  * Runtime assumption: `Intl.NumberFormat.format(decimalString)` on V8/ICU 78
@@ -147,10 +166,7 @@ export function parseToMinor(input: string, code: CurrencyCode): number | undefi
  * This is pinned by a regression test near 2^53. Not a general JS guarantee.
  */
 export function formatMinor(minor: number, code: CurrencyCode, locale = 'en-IN'): string {
-  return new Intl.NumberFormat(locale, {
-    style: 'currency',
-    currency: code
-  }).format(Number(minorToMajor(minor, code)))
+  return moneyFormatter(locale, code).format(Number(minorToMajor(minor, code)))
 }
 
 /** Format basis points as a percent string (e.g. "18%"). */
