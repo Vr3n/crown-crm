@@ -1,0 +1,1172 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The release that stopped guessing - Crown Books 1.0.01</title>
+<style>
+  :root{
+    --paper:#F5F2EA;
+    --sheet:#FBF9F4;
+    --ink:#12171C;
+    --ink-2:#3E474F;
+    --ink-3:#6E7780;
+    --rule:#DAD3C4;
+    --rule-2:#C3BAA8;
+    --accent:#1B4C68;
+    --accent-soft:#E3EBEF;
+    --brick:#8C3B2A;
+    --brick-soft:#F2E5E0;
+    --ok:#2E6B4E;
+    --ok-soft:#E2EDE7;
+    --warn:#9A6B18;
+    --warn-soft:#F3EBD9;
+    --night:#101820;
+    --sans:"Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif;
+    --mono:ui-monospace,"SF Mono","Cascadia Mono",Consolas,monospace;
+    --serif:Georgia,"Times New Roman",serif;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0;background:#0A0C0F;overflow:hidden;font-family:var(--sans);color:var(--ink);-webkit-font-smoothing:antialiased}
+  #stage{position:absolute;left:50%;top:50%;width:1600px;height:900px;transform-origin:center center;background:var(--paper);box-shadow:0 30px 90px rgba(0,0,0,.5);overflow:hidden}
+  .progress{position:absolute;left:0;top:0;height:3px;width:0;background:var(--accent);z-index:40;transition:width .35s cubic-bezier(.2,.8,.2,1)}
+  .brandbar{position:absolute;left:72px;right:72px;top:22px;display:flex;justify-content:space-between;align-items:center;font-size:10px;letter-spacing:.18em;text-transform:uppercase;color:var(--ink-3);z-index:35;pointer-events:none}
+  .brandbar b{font-weight:600;color:var(--ink-2);letter-spacing:.14em}
+  .foot{position:absolute;left:72px;right:72px;bottom:18px;display:flex;justify-content:space-between;align-items:flex-end;font-size:10px;color:var(--ink-3);z-index:35;pointer-events:none;gap:36px;border-top:1px solid var(--rule);padding-top:7px}
+  .slide.dark .foot{border-top-color:#2B353D}
+  .foot .src{max-width:1180px;line-height:1.35}
+  .foot .pg{font-family:var(--mono);letter-spacing:.06em;white-space:nowrap}
+
+  .slide{position:absolute;inset:0;padding:74px 72px 50px;display:none;flex-direction:column;background:var(--paper)}
+  .slide.on{display:flex}
+  .slide.dark{background:var(--night);color:#EDE9DF}
+  .slide.dark .kicker{color:#8E9AA3}
+  .slide.dark .foot{color:#7C8890}
+  .slide.dark .rule{background:#2B353D}
+
+  .kicker{font-size:10px;letter-spacing:.2em;text-transform:uppercase;color:var(--ink-3);font-weight:600;margin-bottom:8px;display:flex;align-items:center;gap:10px}
+  .kicker .num{font-family:var(--mono);letter-spacing:0;color:var(--accent)}
+  .slide.dark .kicker .num{color:#8FB4C8}
+
+  h1.action{font-size:37px;line-height:1.12;letter-spacing:-.022em;font-weight:700;margin:0;max-width:1380px}
+  h1.action em{font-style:italic;font-family:var(--serif);font-weight:400;letter-spacing:-.01em}
+  h1.big{font-size:56px;line-height:1.02;letter-spacing:-.04em;font-weight:700;margin:0 0 14px;max-width:1200px}
+  h1.big em{font-style:italic;font-family:var(--serif);font-weight:400}
+  .rule{height:1px;background:var(--rule-2);margin:14px 0 18px;flex:none}
+
+  .body{flex:1;min-height:0;display:flex;flex-direction:column;gap:13px}
+  .cols{display:grid;gap:24px;min-height:0;align-items:start}
+  .c2{grid-template-columns:1fr 1fr}
+  .c3{grid-template-columns:repeat(3,1fr)}
+  .c2a{grid-template-columns:1.3fr .9fr}
+  .c2b{grid-template-columns:.9fr 1.3fr}
+  .stack{display:flex;flex-direction:column;gap:12px;min-width:0}
+  .row{display:flex;align-items:center;gap:12px}
+  .between{display:flex;justify-content:space-between;align-items:center;gap:16px}
+
+  p.lead{font-size:15.5px;line-height:1.5;color:var(--ink-2);margin:0;max-width:96ch}
+  p.note{font-size:11.5px;line-height:1.45;color:var(--ink-3);margin:0}
+  .small{font-size:12px;line-height:1.45;color:var(--ink-3)}
+  .tiny{font-size:10px;line-height:1.4;color:var(--ink-3)}
+  .strong{font-weight:600}
+  .mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+
+  .panel{border:1px solid var(--rule);background:var(--sheet);padding:15px 17px;min-width:0}
+  .panel.tint{background:var(--accent-soft);border-color:#C6D6DF}
+  .panel.brick{background:var(--brick-soft);border-color:#E1CBC4}
+  .panel.ok{background:var(--ok-soft);border-color:#C8DBCF}
+  .panel.warn{background:var(--warn-soft);border-color:#E4D6B8}
+  .panel.flat{background:transparent}
+  .panel.dark{background:var(--night);color:#EDE9DF;border-color:#2B353D}
+  .panel h3{margin:0 0 7px;font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--ink-3);font-weight:600}
+  .panel h2{margin:0 0 7px;font-size:16px;line-height:1.28;letter-spacing:-.01em;font-weight:600}
+  .panel p{margin:0 0 7px;font-size:13.2px;line-height:1.48;color:var(--ink-2)}
+  .panel p:last-child{margin-bottom:0}
+  .panel ul{margin:6px 0 0;padding-left:16px}
+  .panel li{font-size:12.4px;line-height:1.45;color:var(--ink-2);margin:3px 0}
+  .panel li strong{color:var(--ink)}
+
+  .quote{font-family:var(--serif);font-style:italic;font-size:19px;line-height:1.4;color:var(--ink-2)}
+  .kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:20px}
+  .kpi .v{font-family:var(--mono);font-size:30px;line-height:1;letter-spacing:-.03em;font-weight:600}
+  .kpi .l{font-size:10.5px;letter-spacing:.06em;color:var(--ink-3);margin-top:7px;line-height:1.3}
+  .kpi .sub{font-size:11px;color:var(--ink-2);margin-top:5px;line-height:1.35}
+
+  table{width:100%;border-collapse:collapse;font-size:13px;line-height:1.35}
+  th{text-align:left;font-size:9px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-3);font-weight:600;padding:0 8px 6px 0;border-bottom:1px solid var(--rule-2);vertical-align:bottom}
+  td{padding:7px 8px 7px 0;border-bottom:1px solid var(--rule);vertical-align:top;line-height:1.38}
+  th + th,td + td{padding-left:8px}
+  tr:last-child td{border-bottom:none}
+  td.num,th.num{text-align:right;font-family:var(--mono);font-variant-numeric:tabular-nums;padding-right:0;white-space:nowrap}
+  tr.total td{font-weight:600;border-top:1px solid var(--ink);border-bottom:none;padding-top:6px}
+  th:last-child,td:last-child{padding-right:0}
+
+  .tag{display:inline-block;font-size:8.5px;letter-spacing:.1em;text-transform:uppercase;padding:2px 6px;border:1px solid var(--rule-2);color:var(--ink-3);font-weight:600;background:transparent;white-space:nowrap}
+  .tag.b{border-color:#C9D7DE;color:var(--accent);background:#EDF2F5}
+  .tag.r{border-color:#DEC7BF;color:var(--brick);background:#F7EEEA}
+  .tag.g{border-color:#C6D8CD;color:var(--ok);background:#EDF4F0}
+  .tag.y{border-color:#E0D0AE;color:var(--warn);background:#F7F1E2}
+  .tag.solid{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+
+  .flow{display:flex;align-items:stretch;gap:0}
+  .flow .step{flex:1;border:1px solid var(--rule);background:var(--sheet);padding:11px 13px;position:relative;min-width:0}
+  .flow .step + .step{border-left:none}
+  .flow .step .n{font-family:var(--mono);font-size:9px;color:var(--accent);letter-spacing:.08em}
+  .flow .step .t{font-size:12px;font-weight:600;margin-top:3px;line-height:1.28}
+  .flow .step .d{font-size:10.5px;color:var(--ink-3);margin-top:4px;line-height:1.35}
+
+  .timeline{display:grid;grid-template-columns:repeat(5,1fr);gap:0;border-top:1px solid var(--ink);padding-top:0;margin-top:6px}
+  .tl{position:relative;padding:34px 12px 0 0;min-width:0;display:flex;flex-direction:column}
+  .tl .tagrow{margin-top:auto;padding-top:6px}
+  .tl::before{content:"";position:absolute;left:0;top:-5px;width:9px;height:9px;background:var(--accent);border:1px solid var(--paper);box-shadow:0 0 0 1px var(--accent)}
+  .tl.past::before{background:var(--ink)}
+  .tl.past{color:var(--ink-2)}
+  .tl.future::before{background:var(--paper);box-shadow:0 0 0 1px var(--accent)}
+  .tl .d{font-family:var(--mono);font-size:11px;letter-spacing:.02em;color:var(--accent)}
+  .tl.past .d{color:var(--ink)}
+  .tl .t{font-size:13px;font-weight:600;line-height:1.28;margin:4px 0 3px}
+  .tl .x{font-size:11.2px;line-height:1.38;color:var(--ink-3)}
+
+  .rate-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:1px;background:var(--rule-2);border:1px solid var(--rule-2)}
+  .rate{background:var(--sheet);padding:12px 13px;min-width:0}
+  .rate .p{font-family:var(--mono);font-size:30px;line-height:1;letter-spacing:-.04em;font-weight:600}
+  .rate .s{font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-3);margin:5px 0 6px}
+  .rate p{font-size:11.2px;line-height:1.4;color:var(--ink-2);margin:0}
+  .rate.brick .p{color:var(--brick)}
+  .rate.accent .p{color:var(--accent)}
+  .rate.ok .p{color:var(--ok)}
+
+  .pkg-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+  .pkg{border-top:3px solid var(--accent);background:var(--sheet);border-left:1px solid var(--rule);border-right:1px solid var(--rule);border-bottom:1px solid var(--rule);padding:13px 14px;min-width:0}
+  .pkg.now{border-top-color:var(--ok)}
+  .pkg.next{border-top-color:var(--accent)}
+  .pkg.later{border-top-color:var(--warn)}
+  .pkg .d{font-family:var(--mono);font-size:12px;letter-spacing:.02em}
+  .pkg .s{font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-3);margin:3px 0 8px}
+  .pkg ul{margin:0;padding-left:15px}
+  .pkg li{font-size:11.8px;line-height:1.42;color:var(--ink-2);margin:3px 0}
+  .pkg li strong{color:var(--ink)}
+
+  .layer{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;align-items:stretch}
+  .layer .box{border:1px solid var(--rule-2);background:var(--sheet);padding:12px 14px;min-width:0;position:relative}
+  .layer .box h4{font-size:13px;margin:0 0 4px;line-height:1.2}
+  .layer .box p{font-size:10.8px;line-height:1.42;color:var(--ink-3);margin:0}
+  .layer .box .n{font-family:var(--mono);font-size:9px;color:var(--accent);letter-spacing:.08em}
+  .layer .arrow{display:flex;align-items:center;justify-content:center;font-family:var(--mono);color:var(--accent);font-size:16px}
+
+  .erd{display:grid;grid-template-columns:1.1fr 1fr 1.1fr;gap:10px;align-items:start}
+  .tbl{border:1px solid var(--rule-2);background:var(--sheet);min-width:0}
+  .tbl .h{background:var(--ink);color:var(--paper);padding:5px 8px;font-family:var(--mono);font-size:9.5px;letter-spacing:.04em;display:flex;justify-content:space-between;gap:8px}
+  .tbl .h span{color:#AEB7BE}
+  .tbl .f{padding:4px 8px;font-family:var(--mono);font-size:9.2px;line-height:1.42;border-bottom:1px solid #EEE8DB;color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .tbl .f:last-child{border-bottom:0}
+  .tbl .f.new{background:rgba(27,76,104,.07);color:var(--accent)}
+  .tbl .f.key{font-weight:600;color:var(--ink)}
+
+  .algo{display:grid;grid-template-columns:repeat(5,1fr);gap:0;border:1px solid var(--rule-2)}
+  .algo .a{padding:10px 11px;border-right:1px solid var(--rule);background:var(--sheet);min-width:0}
+  .algo .a:last-child{border-right:0}
+  .algo .a .n{font-family:var(--mono);font-size:9px;color:var(--accent)}
+  .algo .a .t{font-size:11.5px;font-weight:600;line-height:1.25;margin:3px 0 3px}
+  .algo .a .d{font-size:10px;line-height:1.35;color:var(--ink-3)}
+
+  .seal{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+  .seal .s{border:1px solid var(--rule);background:var(--sheet);padding:9px 10px;min-width:0}
+  .seal .s .k{font-family:var(--mono);font-size:8px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-3)}
+  .seal .s .v{font-size:11px;line-height:1.35;margin-top:4px;font-weight:600}
+
+  .surfaces{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+  .surface{border:1px solid var(--rule);background:var(--sheet);padding:10px 11px;min-width:0}
+  .surface .t{font-size:11.5px;font-weight:600;line-height:1.2;margin-bottom:4px}
+  .surface .n{font-size:10.4px;line-height:1.38;color:var(--ink-3)}
+  .surface .n b{color:var(--ink-2);font-weight:600}
+
+  .invoice{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start}
+  .doc{border:1px solid var(--rule-2);background:#FFFDF7;padding:12px 14px;min-width:0}
+  .doc .dh{display:flex;justify-content:space-between;gap:12px;border-bottom:1px solid var(--ink);padding-bottom:6px;margin-bottom:7px}
+  .doc .dh .t{font-family:var(--mono);font-size:9px;letter-spacing:.1em;text-transform:uppercase;font-weight:600}
+  .doc .dh .m{font-family:var(--mono);font-size:8px;color:var(--ink-3);text-align:right;line-height:1.45}
+  .doc table{font-size:10.8px}
+  .doc th{font-size:7.5px;padding-bottom:4px}
+  .doc td{padding:4px 5px 4px 0}
+  .doc .tot td{font-family:var(--mono);font-size:9.5px}
+  .doc .stamp{font-family:var(--mono);font-size:7.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--brick);border:1px solid var(--brick);padding:2px 4px;display:inline-block;margin-top:6px}
+  .doc.after{border-color:#C6D6DF;background:#F7FAFB}
+
+  .matrix{display:grid;grid-template-columns:130px repeat(4,1fr);gap:5px;font-size:9px;line-height:1.3}
+  .matrix .h{font-family:var(--mono);font-size:8px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3);padding:3px 4px;text-align:center;border-bottom:1px solid var(--rule-2)}
+  .matrix .rh{font-family:var(--mono);font-size:8.5px;color:var(--ink-2);padding:5px 4px;border-bottom:1px solid var(--rule);white-space:nowrap}
+  .matrix .c{border:1px solid var(--rule);padding:4px 4px;min-height:26px;color:var(--ink-2);background:var(--sheet)}
+  .matrix .c b{color:var(--ink);font-weight:600}
+  .matrix .c.hot{background:var(--warn-soft);border-color:#E4D6B8}
+  .matrix .c.cool{background:var(--accent-soft);border-color:#C6D6DF}
+
+  .gantt{display:grid;grid-template-columns:150px repeat(6,1fr);gap:4px;align-items:center}
+  .gantt .h{font-family:var(--mono);font-size:8px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3);text-align:center;border-left:1px solid var(--rule);padding:2px 0 4px}
+  .gantt .rl{font-size:10px;font-weight:600;line-height:1.2;padding-right:8px}
+  .gantt .rl span{display:block;font-weight:400;font-size:8.5px;color:var(--ink-3);letter-spacing:.04em}
+  .gantt .bar{height:16px;background:var(--accent);position:relative}
+  .gantt .bar.rust{background:var(--brick)}
+  .gantt .bar.ok{background:var(--ok)}
+  .gantt .bar.warn{background:var(--warn)}
+  .gantt .bar span{position:absolute;left:4px;top:1px;font-family:var(--mono);font-size:7px;color:#fff;letter-spacing:.04em;white-space:nowrap}
+
+  .gantt-table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:10px}
+  .gantt-table th{font-family:var(--mono);font-size:8px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3);text-align:center;border-left:1px solid var(--rule);padding:2px 4px 5px;font-weight:600}
+  .gantt-table th:first-child{text-align:left;border-left:0;padding-left:0}
+  .gantt-table td{border-left:1px solid var(--rule);padding:3px 0;height:23px;vertical-align:middle}
+  .gantt-table td:first-child{border-left:0;padding:2px 10px 2px 0;font-size:10px;font-weight:600;line-height:1.2}
+  .gantt-table td:first-child span{display:block;font-weight:400;font-size:8.5px;color:var(--ink-3)}
+  .gantt-table .bar{height:15px;background:var(--accent);margin:0 2px;overflow:hidden}
+  .gantt-table .bar.rust{background:var(--brick)}
+  .gantt-table .bar.ok{background:var(--ok)}
+  .gantt-table .bar.warn{background:var(--warn)}
+  .gantt-table .bar span{display:block;font-family:var(--mono);font-size:7px;line-height:15px;color:#fff;letter-spacing:.03em;white-space:nowrap;padding-left:3px}
+
+  .sources{font-size:10px;line-height:1.35}
+  .sources th{font-size:8px;padding-bottom:5px}
+  .sources td{padding:6px 6px 6px 0;border-bottom:1px solid var(--rule)}
+  .sources .u{font-family:var(--mono);font-size:8.2px;word-break:break-all;color:var(--accent)}
+
+  .nav{position:fixed;right:16px;top:50%;transform:translateY(-50%);display:flex;flex-direction:column;gap:8px;z-index:60}
+  .nav button{width:34px;height:34px;background:rgba(18,23,28,.55);border:1px solid rgba(255,255,255,.18);color:#EDE9DF;font-size:12px;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:background .2s,color .2s,border-color .2s}
+  .nav button:hover,.nav button:focus-visible{background:rgba(18,23,28,.9);color:#fff;border-color:rgba(255,255,255,.5);outline:none}
+  .agenda{position:fixed;inset:0;background:rgba(10,12,15,.96);z-index:80;display:none;padding:48px 68px;color:#EDE9DF;overflow:auto}
+  .agenda.on{display:block}
+  .agenda h2{margin:0 0 20px;font-size:11px;letter-spacing:.2em;text-transform:uppercase;color:#8E9AA3;font-weight:600}
+  .agenda .g{display:grid;grid-template-columns:repeat(3,1fr);gap:8px 30px}
+  .agenda button{background:none;border:none;border-bottom:1px solid rgba(255,255,255,.12);color:#DCD6C8;text-align:left;padding:8px 0;font-size:12px;cursor:pointer;display:flex;gap:10px;font-family:var(--sans)}
+  .agenda button:hover{color:#fff;border-color:#fff}
+  .agenda button i{font-style:normal;font-family:var(--mono);font-size:9px;color:#7C8890;min-width:20px;padding-top:2px}
+  .agenda .hint{margin-top:22px;font-size:10px;color:#6F7A82;letter-spacing:.08em}
+
+  .js .slide.on [data-an]{animation:rise .55s cubic-bezier(.2,.8,.2,1) both;animation-delay:var(--d,0s)}
+  @keyframes rise{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+  @media (prefers-reduced-motion: reduce){
+    html{scroll-behavior:auto}
+    *,*::before,*::after{animation:none!important;transition:none!important}
+    .js .slide.on [data-an]{opacity:1;transform:none}
+  }
+  @media print{
+    html,body{overflow:visible;background:#fff;height:auto}
+    #stage{position:static;width:auto;height:auto;transform:none!important;box-shadow:none;overflow:visible}
+    .slide{position:static;display:flex!important;page-break-after:always;min-height:900px}
+    .nav,.agenda,.progress{display:none!important}
+    .js .slide.on [data-an]{opacity:1;transform:none;animation:none}
+  }
+
+  html.gsap .slide [data-an]{opacity:0}
+  html.gsap .slide.on [data-an]{animation:none}
+  @media (prefers-reduced-motion: reduce){
+    html.gsap .slide [data-an]{opacity:1!important}
+  }
+  .bars{display:flex;flex-direction:column;gap:12px}
+  .bar-row{display:grid;grid-template-columns:148px 1fr 132px;gap:10px;align-items:center}
+  .bar-label{font-size:11px;font-weight:600;line-height:1.25}
+  .bar-label span{display:block;font-weight:400;font-size:8.5px;letter-spacing:.04em;color:var(--ink-3);margin-top:2px}
+  .bar-track{height:14px;background:var(--rule);position:relative;overflow:hidden}
+  .bar-fill{height:14px;background:var(--brick)}
+  .bar-fill.ok{background:var(--ok)}
+  .bar-fill.acc{background:var(--accent)}
+  .bar-val{font-family:var(--mono);font-size:9.5px;text-align:right;color:var(--ink-2);white-space:nowrap}
+  .checks{display:grid;grid-template-columns:1fr 1fr;gap:7px 24px}
+  .check{display:flex;align-items:center;gap:8px;font-size:11.5px;line-height:1.3;border-bottom:1px solid var(--rule);padding:5px 0}
+  .check b{font-family:var(--mono);font-size:9px;color:var(--ok);border:1px solid #C6D8CD;background:var(--ok-soft);padding:1px 4px;font-weight:600}
+  .check.amber b{color:var(--warn);border-color:#E0D0AE;background:var(--warn-soft)}
+  .anat{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .anat .sheet{border:1px solid var(--rule-2);background:#FFFDF7;padding:10px 11px;min-width:0;font-family:var(--mono);font-size:8.5px;line-height:1.5;color:var(--ink-2)}
+  .anat .sheet .ln{display:flex;justify-content:space-between;gap:6px;border-bottom:1px solid #EEE8DB;padding:3px 0}
+  .anat .sheet .ln.hd{border-bottom:1px solid var(--ink);color:var(--ink)}
+  .anat .sheet .ln.last{border-top:1px solid var(--ink);border-bottom:0;margin-top:4px;padding-top:4px}
+  .anat .call{display:flex;flex-direction:column;gap:7px}
+  .anat .call .c{border-left:3px solid var(--accent);background:var(--sheet);padding:6px 9px;font-size:10.5px;line-height:1.35}
+  .anat .call .c b{font-family:var(--mono);font-size:9px;color:var(--accent)}
+  .gate-num{font-family:var(--mono);font-size:26px;line-height:1;letter-spacing:-.03em;font-weight:600}
+  .tight td,.tight th{font-size:10.2px;padding:5px 6px 5px 0}
+  .tight th{font-size:8px}
+  .tight td.num{font-size:10px}
+
+</style>
+</head>
+<body>
+<div id="stage">
+  <div class="progress" id="progress"></div>
+  <div class="brandbar"><b>Crown Books</b><span id="sectionLabel">1.0.01 release review</span></div>
+
+
+  <!-- 1 COVER -->
+  <section class="slide dark on" data-title="Cover" data-section="Release review">
+    <div style="flex:1;display:grid;grid-template-columns:1.18fr .82fr;gap:54px;align-items:center">
+      <div>
+        <div class="kicker" data-an><span class="num">01</span> Release review / 4 December 2026</div>
+        <h1 class="big" data-an style="--d:.08s;font-size:70px;line-height:1.03;color:#EDE9DF">The release<br>that stopped <em>guessing.</em></h1>
+        <p data-an style="--d:.16s;font-family:var(--serif);font-style:italic;font-size:20px;line-height:1.42;color:#C9C2B4;max-width:36ch;margin:0 0 22px">Crown Books 1.0.01. A real bill importer, two hierarchy repairs, a decade of GST edge cases, and a renderer that no longer stalls on the report.</p>
+        <div data-an style="--d:.24s;display:grid;grid-template-columns:repeat(4,1fr);gap:16px;border-top:1px solid #2B353D;padding-top:13px;max-width:780px">
+          <div><div class="mono" style="font-size:24px;color:#EDE9DF">105</div><div class="tiny" style="color:#8E9AA3;margin-top:4px">workbooks read</div></div>
+          <div><div class="mono" style="font-size:24px;color:#EDE9DF">140</div><div class="tiny" style="color:#8E9AA3;margin-top:4px">bills posted</div></div>
+          <div><div class="mono" style="font-size:24px;color:#EDE9DF">119</div><div class="tiny" style="color:#8E9AA3;margin-top:4px">Rust tests</div></div>
+          <div><div class="mono" style="font-size:24px;color:#EDE9DF">486</div><div class="tiny" style="color:#8E9AA3;margin-top:4px">JS tests</div></div>
+        </div>
+      </div>
+      <div data-an style="--d:.3s;border-left:1px solid #2B353D;padding-left:30px">
+        <svg viewBox="0 0 330 430" width="100%" height="430" aria-label="A release record with four verified rows and a 1.0.01 stamp">
+          <rect x="10" y="8" width="286" height="380" fill="#151F27" stroke="#33404A"/>
+          <rect x="28" y="26" width="250" height="1" fill="#EDE9DF"/>
+          <text x="28" y="48" font-family="ui-monospace,Consolas,monospace" font-size="10" fill="#8E9AA3">RELEASE RECORD</text>
+          <text x="228" y="48" font-family="ui-monospace,Consolas,monospace" font-size="10" fill="#8FB4C8">1.0.01</text>
+          <g font-family="ui-monospace,Consolas,monospace" font-size="10" fill="#C9C2B4">
+            <text x="28" y="76">hierarchy</text><text x="246" y="76">safe</text>
+            <text x="28" y="100">import</text><text x="214" y="100">140 bills</text>
+            <text x="28" y="124">GST edge cases</text><text x="228" y="124">20 cases</text>
+            <text x="28" y="148">renderer</text><text x="220" y="148">4.2x</text>
+          </g>
+          <g stroke="#33404A"><line x1="28" y1="88" x2="278" y2="88"/><line x1="28" y1="112" x2="278" y2="112"/><line x1="28" y1="136" x2="278" y2="136"/><line x1="28" y1="160" x2="278" y2="160"/></g>
+          <g font-family="ui-monospace,Consolas,monospace" font-size="8" fill="#8E9AA3">
+            <text x="28" y="186">migration 5 to 6 / 0 rows changed</text>
+            <text x="28" y="200">2025-26 register / 320 lines</text>
+            <text x="28" y="214">printed taxable / posted to 16 paise</text>
+            <text x="28" y="228">scroll work / 2036 to 480 ms</text>
+          </g>
+          <rect x="28" y="250" width="250" height="42" fill="#0F171E" stroke="#33404A"/>
+          <text x="28" y="268" font-family="ui-monospace,Consolas,monospace" font-size="9" fill="#8E9AA3">GATE</text>
+          <text x="28" y="284" font-family="ui-monospace,Consolas,monospace" font-size="11" fill="#EDE9DF">tests / binary / migration / import / smoke</text>
+          <rect x="188" y="306" width="90" height="34" fill="none" stroke="#2E6B4E" transform="rotate(-4 233 323)"/>
+          <text x="199" y="328" font-family="ui-monospace,Consolas,monospace" font-size="10" fill="#2E6B4E" transform="rotate(-4 233 323)">VERIFIED</text>
+          <g font-family="ui-monospace,Consolas,monospace" font-size="8" fill="#8E9AA3">
+            <text x="28" y="352">0 rows changed</text>
+            <text x="28" y="366">0 failed posts</text>
+            <text x="28" y="380">0 silent rate defaults</text>
+          </g>
+          <rect x="10" y="404" width="286" height="1" fill="#EDE9DF"/>
+          <text x="10" y="424" font-family="ui-monospace,Consolas,monospace" font-size="8" fill="#EDE9DF">SHIP THE FACTS, NOT THE GUESS</text>
+        </svg>
+      </div>
+    </div>
+    <div class="foot"><span class="src">Evidence from the release audit and the 2025-26 register. Counts only, no client names. Prepared 4 December 2026.</span><span class="pg">01</span></div>
+  </section>
+
+  <!-- 2 EXEC -->
+  <section class="slide" data-title="Executive summary" data-section="The release">
+    <div class="kicker" data-an><span class="num">02</span> Executive summary</div>
+    <h1 class="action" data-an style="--d:.05s">We did not add one feature. We removed the ways the release could be <em>wrong.</em></h1>
+    <div class="rule" data-an style="--d:.08s"></div>
+    <div class="body" style="justify-content:space-between">
+      <div class="cols c2" data-an style="--d:.12s">
+        <div class="panel">
+          <h3>Hierarchy</h3>
+          <div class="kpi"><div class="v">5 to 6</div><div class="l">production migration</div></div>
+          <p style="margin-top:8px">19 groups, 23 accounts, 4 vouchers and 18 ledger lines preserved. Two report defects fixed: the mixed-nature balance sheet and the quadratic query.</p>
+        </div>
+        <div class="panel">
+          <h3>Import</h3>
+          <div class="kpi"><div class="v">105</div><div class="l">client workbooks read</div></div>
+          <p style="margin-top:8px">The one-invoice-per-sheet print register now becomes a flat register. The 2025-26 workbook posts 140 invoices and 320 lines at 18%.</p>
+        </div>
+        <div class="panel">
+          <h3>GST edge cases</h3>
+          <div class="kpi"><div class="v">20</div><div class="l">cases classified</div></div>
+          <p style="margin-top:8px">Identity, place of supply, document type, duplication and file shape. Source violations are flagged. Ambiguity is surfaced, never guessed.</p>
+        </div>
+        <div class="panel">
+          <h3>Performance</h3>
+          <div class="kpi"><div class="v">4.2x</div><div class="l">less report scroll work</div></div>
+          <p style="margin-top:8px">Trial balance scroll fell from 2,036 to 480 ms. The money formatter is cached and the sidebar no longer re-renders on every scroll frame.</p>
+        </div>
+      </div>
+      <div class="flow" data-an style="--d:.2s">
+        <div class="step"><div class="n">01</div><div class="t">Suites</div><div class="d">486 JS, 119 Rust, lint 0 errors</div></div>
+        <div class="step"><div class="n">02</div><div class="t">Binary</div><div class="d">1.0.1 release build</div></div>
+        <div class="step"><div class="n">03</div><div class="t">Migration</div><div class="d">production copy 5 to 6</div></div>
+        <div class="step"><div class="n">04</div><div class="t">Import</div><div class="d">140 bills, 0 failed</div></div>
+        <div class="step"><div class="n">05</div><div class="t">Smoke</div><div class="d">every screen and flow</div></div>
+      </div>
+      <div class="panel ok" data-an style="--d:.26s">
+        <div class="between"><p style="margin:0"><strong>The gate is not a claim.</strong> Every row above ran on the release artifact or a copy of the production book, not on a mock.</p><span class="tag g">ALL VERIFIED</span></div>
+      </div>
+    </div>
+    <div class="foot"><span class="src">Sources: release audit, 4 December 2026; commits 6b927e0, 07130c3, 4852ba3, d5b36f7.</span><span class="pg">02</span></div>
+  </section>
+
+  <!-- 3 FEATURES -->
+  <section class="slide" data-title="What shipped" data-section="Features">
+    <div class="kicker" data-an><span class="num">03</span> What shipped</div>
+    <h1 class="action" data-an style="--d:.05s">Six changes a shopkeeper can <em>feel.</em></h1>
+    <div class="rule" data-an style="--d:.08s"></div>
+    <div class="body">
+      <div class="cols c3" data-an style="--d:.12s">
+        <div class="panel">
+          <h3>Account and stock trees</h3>
+          <p><strong>Adjacency list, recursive reads.</strong> Groups nest, move and roll up. The statement now splits a mixed-nature group by account type, so an ASSET under a liability group is shown on the asset side with the right subtotal.</p>
+          <span class="tag g">SAFE ON REAL BOOKS</span>
+        </div>
+        <div class="panel">
+          <h3>The real bill importer</h3>
+          <p><strong>One invoice per sheet.</strong> The adapter reads the header block, the footer GST, the delivery state and the first print copy, then feeds the existing review and posting path.</p>
+          <span class="tag b">105 WORKBOOKS</span>
+        </div>
+        <div class="panel">
+          <h3>Duplicate sales guard</h3>
+          <p><strong>The same sale cannot post twice.</strong> The key is customer, financial year and normalized reference. The client's monthly files repeat 869 bills; the second import now writes nothing.</p>
+          <span class="tag g">869 REPEATS CAUGHT</span>
+        </div>
+        <div class="panel">
+          <h3>GST identity and place</h3>
+          <p><strong>Delivery beats the GSTIN prefix.</strong> The printed state and delivery address decide CGST+SGST versus IGST. A self-pickup case is flagged, not guessed. A bad GSTIN check digit warns and is not sent to party creation.</p>
+          <span class="tag b">FLAG FIRST</span>
+        </div>
+        <div class="panel">
+          <h3>Import before numbering</h3>
+          <p><strong>The first run asks about the old bills.</strong> Sales numbering is derived from the printed references. A bill dated outside the file year must be moved or discarded before Import unlocks.</p>
+          <span class="tag g">FIRST-RUN PATH</span>
+        </div>
+        <div class="panel">
+          <h3>Faster screens</h3>
+          <p><strong>Less work per frame.</strong> A cached money formatter and a scroll listener that bails out when the edge state is unchanged. The report no longer re-renders the navigation rail.</p>
+          <span class="tag g">MEASURED</span>
+        </div>
+      </div>
+      <div class="panel flat" data-an style="--d:.22s">
+        <p class="note">Also shipped: the dev-only CPU profiler and a ten-year synthetic register, used to measure the renderer and test a full decade of bills without touching client data.</p>
+      </div>
+    </div>
+    <div class="foot"><span class="src">Features landed on feat/adjacency-hierarchy, December 2026. No version of the client's data is embedded in this deck.</span><span class="pg">03</span></div>
+  </section>
+
+  <!-- 4 HIERARCHY SAFETY -->
+  <section class="slide" data-title="Hierarchy: safe on real books" data-section="Hierarchy">
+    <div class="kicker" data-an><span class="num">04</span> Hierarchy safety</div>
+    <h1 class="action" data-an style="--d:.05s">The tree is safe. The statement was <em>not.</em></h1>
+    <div class="rule" data-an style="--d:.08s"></div>
+    <div class="body">
+      <div class="cols c2a" data-an style="--d:.12s">
+        <div class="panel">
+          <h3>The migration changed zero rows</h3>
+          <table class="tight">
+            <thead><tr><th>Production copy</th><th class="num">Before</th><th class="num">After</th></tr></thead>
+            <tbody>
+              <tr><td>Schema version</td><td class="num">5</td><td class="num">6</td></tr>
+              <tr><td>Account groups</td><td class="num">19</td><td class="num">19</td></tr>
+              <tr><td>Accounts</td><td class="num">23</td><td class="num">23</td></tr>
+              <tr><td>Vouchers</td><td class="num">4</td><td class="num">4</td></tr>
+              <tr><td>Ledger lines</td><td class="num">18</td><td class="num">18</td></tr>
+              <tr class="total"><td>Report totals</td><td class="num">same</td><td class="num">same</td></tr>
+            </tbody>
+          </table>
+          <p class="note" style="margin-top:8px">The 1.0.1 release binary reran the migration on the copy. The new columns are additive; no backfill.</p>
+        </div>
+        <div class="panel brick">
+          <h3>What would have shipped</h3>
+          <p style="margin-bottom:6px">The seed puts Input CGST, SGST and IGST (ASSET) under the LIABILITY group "Duties and Taxes". The tree report filtered the group into one section, so the reader saw a subtotal of <strong>955,984</strong> above children adding to <strong>2,458,984</strong>, and two asset rows indented under nothing.</p>
+          <table class="tight">
+            <thead><tr><th>After the fix</th><th class="num">Subtotal</th><th class="num">Children</th></tr></thead>
+            <tbody>
+              <tr><td>Duties and Taxes / liability</td><td class="num">2,458,984</td><td class="num">2,458,984</td></tr>
+              <tr><td>Duties and Taxes / asset</td><td class="num">1,503,000</td><td class="num">1,503,000</td></tr>
+            </tbody>
+          </table>
+          <span class="tag g" style="margin-top:8px">EACH SUBTOTAL MATCHES</span>
+        </div>
+      </div>
+      <div class="cols c3" data-an style="--d:.2s">
+        <div class="panel flat"><h3>Migration</h3><p>One transaction. No row loss. An older binary ignores the unknown version.</p></div>
+        <div class="panel flat"><h3>Write rules</h3><p>Cycles, depth, primary groups and delete guards are tested through the RPC flow.</p></div>
+        <div class="panel flat"><h3>Proof</h3><p><span class="mono">6b927e0</span> and three report tests, including the mixed-nature case.</p></div>
+      </div>
+    </div>
+    <div class="foot"><span class="src">Production copy: %APPDATA%\Crown Books, migration 5. Audit and release-binary migration. Figures in paise on the statement, shown as rupees here.</span><span class="pg">04</span></div>
+  </section>
+
+  <!-- 5 HIERARCHY SCALE -->
+  <section class="slide" data-title="Hierarchy: scale" data-section="Hierarchy">
+    <div class="kicker" data-an><span class="num">05</span> Hierarchy scale</div>
+    <h1 class="action" data-an style="--d:.05s">A 4,000-group book was 19 seconds away from a <em>freeze.</em></h1>
+    <div class="rule" data-an style="--d:.08s"></div>
+    <div class="body">
+      <div class="cols c2a" data-an style="--d:.12s">
+        <div class="panel">
+          <h3>Before and after on the same dataset</h3>
+          <div class="bars">
+            <div class="bar-row"><div class="bar-label">Trial balance<span>4,000 groups / 40,000 lines</span></div><div class="bar-track"><div class="bar-fill" style="width:100%"></div></div><div class="bar-val">16,972 ms</div></div>
+            <div class="bar-row"><div class="bar-label">Trial balance<span>after both fixes</span></div><div class="bar-track"><div class="bar-fill ok" style="width:1.2%"></div></div><div class="bar-val">176 ms</div></div>
+            <div class="bar-row"><div class="bar-label">Group list<span>4,000 groups</span></div><div class="bar-track"><div class="bar-fill" style="width:18%"></div></div><div class="bar-val">2,985 ms</div></div>
+            <div class="bar-row"><div class="bar-label">Group list<span>after join order</span></div><div class="bar-track"><div class="bar-fill ok" style="width:0.4%"></div></div><div class="bar-val">44 ms</div></div>
+          </div>
+          <p class="note" style="margin-top:10px">Same SQL results. The fix only pins the company on the ledger join and the recursive tree join.</p>
+        </div>
+        <div class="stack">
+          <div class="panel tint">
+            <h3>What the plan showed</h3>
+            <div class="mono" style="font-size:9.5px;line-height:1.55">SCAN l LEFT-JOIN<br>SCAN t<br><br>SEARCH l USING idx_ledger_company_account<br>SEARCH g USING idx_account_groups_parent</div>
+          </div>
+          <div class="panel">
+            <h3>Why the benchmark said 44.6 ms</h3>
+            <p>The published number used <span class="mono">ANALYZE</span>, a 64 MB cache and one root. The app uses none of those, and it runs the whole statement.</p>
+          </div>
+          <div class="panel ok">
+            <h3>Release impact</h3>
+            <p>Today's 23-account book is under 1 ms. The fix protects the books that grow into thousands of ledgers.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="foot"><span class="src">Measurements: audit database, shipped pragmas, 4,000 groups / 4,000 accounts / 40,000 lines. p50 shown; the audit reports p95. Commit 6b927e0.</span><span class="pg">05</span></div>
+  </section>
+
+  <!-- 6 IMPORT PROBLEM -->
+  <section class="slide" data-title="Import: the real shape" data-section="Import">
+    <div class="kicker" data-an><span class="num">06</span> The import problem</div>
+    <h1 class="action" data-an style="--d:.05s">The client's bill is not a <em>table.</em></h1>
+    <div class="rule" data-an style="--d:.08s"></div>
+    <div class="body" style="justify-content:center">
+      <div class="cols c2b" data-an style="--d:.12s">
+        <div class="anat">
+          <div class="sheet">
+            <div class="ln hd"><span>TAX INVOICE</span><span>ORIGINAL</span></div>
+            <div class="ln"><span>Invoice No. D3</span><span>48/2026-27</span></div>
+            <div class="ln"><span>Dated G3</span><span>17.07.2026</span></div>
+            <div class="ln"><span>Buyer A10</span><span>redacted</span></div>
+            <div class="ln"><span>GSTIN A17</span><span>27XXXXXXXXXXX</span></div>
+            <div class="ln"><span>State A14</span><span>Maharashtra - 27</span></div>
+            <div class="ln"><span>line table row 18</span><span>S.N / Description / HSN / Qty / Rate / Amount</span></div>
+            <div class="ln"><span>CGST 9% row 38</span><span>4,887.99</span></div>
+            <div class="ln"><span>SGST 9% row 39</span><span>4,887.99</span></div>
+            <div class="ln last"><span>Duplicate copy below</span><span>ignore</span></div>
+          </div>
+          <div class="call">
+            <div class="c"><b>HEADER</b><br>Bill number, date, party, GSTIN and state sit in a block, not in columns.</div>
+            <div class="c"><b>LINES</b><br>The line table starts at row 18 and has no GST column.</div>
+            <div class="c"><b>FOOTER</b><br>CGST and SGST are printed only as totals at the bottom.</div>
+            <div class="c"><b>COPIES</b><br>Original, Duplicate and Triplicate blocks repeat the same bill.</div>
+          </div>
+        </div>
+        <div class="stack">
+          <div class="panel brick"><h3>What the old importer saw</h3><p>No party or date column. Every line became <span class="mono">PARTY_MISSING</span>. Import was blocked with no way to fix it in the app.</p></div>
+          <div class="panel brick"><h3>If the party were fixed</h3><p>No GST column. Every line posted at 0% unless the item master happened to hold the rate.</p></div>
+          <div class="panel brick"><h3>The files repeat</h3><p>869 sheets repeat a bill across monthly files. A second import would post the same supply again.</p></div>
+          <div class="panel ok"><h3>The evidence</h3><p>105 workbooks, 2,621 invoice sheets, 1,752 distinct bills. Not one imported through the old flow.</p></div>
+        </div>
+      </div>
+      <div class="panel ok" data-an style="--d:.2s">
+        <div class="between"><p style="margin:0"><strong>The mismatch was the release blocker.</strong> The importer was built for a flat template; the client's data is a printed register. The adapter is the bridge.</p><span class="tag r">FIXED</span></div>
+      </div>
+    </div>
+    <div class="foot"><span class="src">Client register, 2017-18 to 2026-27. Names redacted. One invoice per sheet, with the printed copy repeated inside the sheet.</span><span class="pg">06</span></div>
+  </section>
+
+  <!-- 7 IMPORT ADAPTER -->
+  <section class="slide" data-title="Import: one transform" data-section="Import">
+    <div class="kicker" data-an><span class="num">07</span> The adapter</div>
+    <h1 class="action" data-an style="--d:.05s">One sheet in. One flat register <em>out.</em></h1>
+    <div class="rule" data-an style="--d:.08s"></div>
+    <div class="body" style="justify-content:space-between">
+      <div class="flow" data-an style="--d:.12s">
+        <div class="step"><div class="n">01</div><div class="t">Detect</div><div class="d">Description of Goods plus HSN, QTY, RATE, Amount, and an invoice label in the first five rows.</div></div>
+        <div class="step"><div class="n">02</div><div class="t">Header</div><div class="d">Read by label, fall back to D3, G3, A10, A17, A14. Party and date become columns.</div></div>
+        <div class="step"><div class="n">03</div><div class="t">Footer tax</div><div class="d">CGST + SGST or IGST. Two rates in one footer leaves GST blank and blocks.</div></div>
+        <div class="step"><div class="n">04</div><div class="t">Place</div><div class="d">Delivery state first. Self pickup or ex-Virar uses the GSTIN state and warns.</div></div>
+        <div class="step"><div class="n">05</div><div class="t">Dedupe</div><div class="d">One printed copy per sheet. Proforma, debit note and credit note are skipped.</div></div>
+        <div class="step"><div class="n">06</div><div class="t">Register</div><div class="d">One synthetic sheet, one row per line, the existing review and posting unchanged.</div></div>
+      </div>
+      <div class="cols c2a" data-an style="--d:.2s">
+        <div class="panel">
+          <h3>What the rest of the app receives</h3>
+          <div class="mono" style="font-size:9px;line-height:1.5;white-space:pre-wrap">Invoice No | Invoice Date | Party Name | GSTIN | Place of Supply | Item | Description | HSN | Qty | Unit | Rate | Discount % | GST % | Narration</div>
+          <p class="note" style="margin-top:8px">The same auto-map, plan, review, numbering and post path. No new import mode.</p>
+        </div>
+        <div class="panel tint">
+          <h3>Source issues, not silence</h3>
+          <p>HSN format and missing B2B HSN, GSTIN check digit, date-shaped references, reused numbers, amount drift, blank AMC quantity, zero-value lines, state-name mismatch. Each is a row finding the user can see.</p>
+        </div>
+      </div>
+      <div class="panel ok" data-an style="--d:.28s">
+        <div class="between"><p style="margin:0"><strong>The adapter is a pure function.</strong> It knows nothing about SheetJS, React or the database. The corpus test runs it over all 105 workbooks.</p><span class="tag g">PURE TRANSFORM</span></div>
+      </div>
+    </div>
+    <div class="foot"><span class="src">Commit 07130c3. The corpus test is skipped unless CROWN_BILLS_DIR is set, so CI never reads client data.</span><span class="pg">07</span></div>
+  </section>
+
+  <!-- 8 REAL IMPORT -->
+  <section class="slide" data-title="Import: the real register" data-section="Import">
+    <div class="kicker" data-an><span class="num">08</span> The real import</div>
+    <h1 class="action" data-an style="--d:.05s">The 2025-26 register now <em>posts.</em></h1>
+    <div class="rule" data-an style="--d:.08s"></div>
+    <div class="body">
+      <div class="cols c2a" data-an style="--d:.12s">
+        <div class="panel">
+          <h3>What the release build did</h3>
+          <table class="tight">
+            <tbody>
+              <tr><td>Invoice sheets in the file</td><td class="num">142</td></tr>
+              <tr><td>Proformas skipped</td><td class="num">2</td></tr>
+              <tr><td>Tax invoices posted</td><td class="num">140</td></tr>
+              <tr><td>Line items posted</td><td class="num">320</td></tr>
+              <tr><td>Parties created</td><td class="num">60</td></tr>
+              <tr><td>Items created</td><td class="num">260</td></tr>
+              <tr><td>Plan errors</td><td class="num">0</td></tr>
+              <tr class="total"><td>Failed posts</td><td class="num">0</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="stack">
+          <div class="panel ok">
+            <h3>Printed against posted</h3>
+            <table class="tight">
+              <thead><tr><th></th><th class="num">Printed</th><th class="num">Posted</th></tr></thead>
+              <tbody>
+                <tr><td>Taxable value</td><td class="num">18,41,250.00</td><td class="num">18,41,250.16</td></tr>
+                <tr><td>Total</td><td class="num">21,72,675.00</td><td class="num">21,72,676.00</td></tr>
+                <tr><td>GST rate on every line</td><td class="num">18%</td><td class="num">18%</td></tr>
+              </tbody>
+            </table>
+            <p class="note" style="margin-top:6px">The 16 paise is line-level rounding. The rupee is the app's invoice round-off.</p>
+          </div>
+          <div class="panel tint">
+            <h3>Numbering after the import</h3>
+            <p><span class="mono">SERIES INV / PREFIX empty / SUFFIX /{FY} / WIDTH 3</span><br>Next <span class="mono">141/2026-27</span>. The 140 imported bills keep their printed references.</p>
+          </div>
+        </div>
+      </div>
+      <div class="flow" data-an style="--d:.22s">
+        <div class="step"><div class="n">01</div><div class="t">Upload</div><div class="d">1.3 MB, 142 sheets</div></div>
+        <div class="step"><div class="n">02</div><div class="t">Adapt</div><div class="d">one flat register, 320 rows</div></div>
+        <div class="step"><div class="n">03</div><div class="t">Review</div><div class="d">140 bills, 70 source warnings</div></div>
+        <div class="step"><div class="n">04</div><div class="t">Post</div><div class="d">140 bills, 0 failed</div></div>
+        <div class="step"><div class="n">05</div><div class="t">Continue</div><div class="d">derived numbering saved</div></div>
+      </div>
+    </div>
+    <div class="foot"><span class="src">Real 2025-26 workbook through the 1.0.1 release build, fresh company. The 2 proformas dated 2026-27 were skipped, not posted as sales.</span><span class="pg">08</span></div>
+  </section>
+
+  <!-- 9 GST CORPUS -->
+  <section class="slide" data-title="GST: the corpus" data-section="GST edge cases">
+    <div class="kicker" data-an><span class="num">09</span> GST edge cases</div>
+    <h1 class="action" data-an style="--d:.05s">A decade of bills, in one <em>inventory.</em></h1>
+    <div class="rule" data-an style="--d:.08s"></div>
+    <div class="body">
+      <div class="kpis" data-an style="--d:.12s">
+        <div class="kpi"><div class="v">105</div><div class="l">workbooks</div><div class="sub">2017-18 to 2026-27</div></div>
+        <div class="kpi"><div class="v">2,621</div><div class="l">invoice sheets</div><div class="sub">one printed bill per sheet</div></div>
+        <div class="kpi"><div class="v">1,752</div><div class="l">distinct bills</div><div class="sub">after repeat copies</div></div>
+        <div class="kpi"><div class="v">5,297</div><div class="l">line items</div><div class="sub">₹2.24 crore taxable</div></div>
+        <div class="kpi"><div class="v">20</div><div class="l">edge cases classified</div><div class="sub">handled, flagged or out of scope</div></div>
+        <div class="kpi"><div class="v">12</div><div class="l">IGST bills</div><div class="sub">2,609 CGST + SGST bills</div></div>
+      </div>
+      <div class="cols c2" data-an style="--d:.22s">
+        <div class="panel">
+          <h3>Rates in the register</h3>
+          <table class="tight">
+            <thead><tr><th>Rate</th><th class="num">Rate groups</th><th>What it means</th></tr></thead>
+            <tbody>
+              <tr><td class="mono">18%</td><td class="num">2,598</td><td>The default for almost every line</td></tr>
+              <tr><td class="mono">28%</td><td class="num">18</td><td>2017-18 printers, batteries, one LED</td></tr>
+              <tr><td class="mono">12%</td><td class="num">6</td><td>Printing ink, older years</td></tr>
+              <tr><td class="mono">5%</td><td class="num">1</td><td>One apparel line</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="panel tint">
+          <h3>The hard cases are not exotic rates</h3>
+          <p>They are identity, place of supply, document type, duplication and the shape of the file. The rate content is narrow: no cess, no discount, no credit note, no negative line.</p>
+          <p class="note">1,520 sheets carry a buyer GSTIN. 1,101 do not. 500 lines have no HSN.</p>
+        </div>
+      </div>
+    </div>
+    <div class="foot"><span class="src">Aggregate EDA over the client register. Names and GSTINs redacted. Counts are rate groups, not bills; two 2017-18 bills carry two rates.</span><span class="pg">09</span></div>
+  </section>
+
+  <!-- 10 CRITICAL THREE -->
+  <section class="slide" data-title="GST: the critical three" data-section="GST edge cases">
+    <div class="kicker" data-an><span class="num">10</span> The critical three</div>
+    <h1 class="action" data-an style="--d:.05s">Three gaps would have made the import <em>useless.</em></h1>
+    <div class="rule" data-an style="--d:.08s"></div>
+    <div class="body">
+      <div class="cols c3" data-an style="--d:.12s">
+        <div class="panel brick">
+          <h3>01 / The shape</h3>
+          <p><strong>No party or date column.</strong> The bill header is a block at the top of each sheet. The old importer needed a column, so every line was blocked with <span class="mono">PARTY_MISSING</span> and the review offered no fix.</p>
+          <p><strong>Fix.</strong> The adapter reads the block and writes party and date into every line of the synthetic register.</p>
+          <span class="tag g">105 / 105 WORKBOOKS</span>
+        </div>
+        <div class="panel brick">
+          <h3>02 / The GST</h3>
+          <p><strong>No GST column.</strong> CGST and SGST appear only as footer totals. The old flow posted 0% unless the item master had a rate, which is a silent wrong return.</p>
+          <p><strong>Fix.</strong> Read the footer. One rate applies to every line; two rates in one footer blocks for the user to split.</p>
+          <span class="tag g">18% ON 320 / 320 LINES</span>
+        </div>
+        <div class="panel brick">
+          <h3>03 / The duplicate</h3>
+          <p><strong>869 repeat sheets.</strong> The monthly files repeat earlier months. A second import would post the same supply again and overstate turnover and output tax.</p>
+          <p><strong>Fix.</strong> A posting-time guard on customer, financial year and normalized reference. The second run writes nothing.</p>
+          <span class="tag g">0 DOUBLE POSTS</span>
+        </div>
+      </div>
+      <div class="panel" data-an style="--d:.22s">
+        <div class="between"><p style="margin:0"><strong>Why these three first.</strong> Every other GST finding only matters after the bill can be read, taxed and posted once. The audit called them critical because they change the money, not the warning list.</p><span class="tag r">RELEASE BLOCKERS, FIXED</span></div>
+      </div>
+    </div>
+    <div class="foot"><span class="src">The critical findings and their fixes. The 2 mixed-rate 2017-18 bills remain blocked by design; the user must split the source.</span><span class="pg">10</span></div>
+  </section>
+
+  <!-- 11 SOURCE VIOLATIONS -->
+  <section class="slide" data-title="GST: source violations" data-section="GST edge cases">
+    <div class="kicker" data-an><span class="num">11</span> Source violations</div>
+    <h1 class="action" data-an style="--d:.05s">The bills have errors. The app should not <em>hide</em> them.</h1>
+    <div class="rule" data-an style="--d:.08s"></div>
+    <div class="body">
+      <table class="tight" data-an style="--d:.12s">
+        <thead><tr><th style="width:27%">Finding</th><th class="num" style="width:12%">Count</th><th style="width:18%">Type</th><th>How it is handled</th></tr></thead>
+        <tbody>
+          <tr><td>IGST charged on a Maharashtra delivery</td><td class="num">2</td><td><span class="tag r">SOURCE</span></td><td>The app computes the delivery state and posts CGST + SGST, which is the correct split. The printed bill is wrong.</td></tr>
+          <tr><td>GSTIN fails format or check digit</td><td class="num">121 sheets</td><td><span class="tag y">APP GAP</span></td><td>Warn; keep the printed value for matching and state; send no invalid GSTIN to party creation.</td></tr>
+          <tr><td>B2B line without HSN after 01.04.2021</td><td class="num">154</td><td><span class="tag r">SOURCE</span></td><td>Warn on the row. The bill still posts; the user can correct the source.</td></tr>
+          <tr><td>Invoice number is a date</td><td class="num">2,299</td><td><span class="tag r">SOURCE</span></td><td>Warn. The reference is kept; the onboarding numbering review is where it matters.</td></tr>
+          <tr><td>Duplicate print copy differs from Original</td><td class="num">153 sheets</td><td><span class="tag y">APP HAZARD</span></td><td>Only the first print copy is read. The Duplicate block below the first total is ignored.</td></tr>
+          <tr><td>Same invoice number on the same day</td><td class="num">16</td><td><span class="tag r">SOURCE</span></td><td>Warn when the number is reused with a different date or party; the duplicate guard catches the same supply.</td></tr>
+          <tr><td>Two rates in one footer</td><td class="num">2 bills</td><td><span class="tag y">AMBIGUOUS</span></td><td>Block with <span class="mono">RATE_MIXED</span> and name the rates. Do not guess which line is 28%.</td></tr>
+        </tbody>
+      </table>
+      <div class="cols c2" data-an style="--d:.22s">
+        <div class="panel ok"><h3>What is fixed</h3><p>Every one of these is visible on the review, in the import result or in the print. A warning is not a silent default.</p></div>
+        <div class="panel warn"><h3>What is not</h3><p>The app cannot correct the client's source bills. It can refuse to guess, keep the printed reference and make the correction reviewable.</p></div>
+      </div>
+    </div>
+    <div class="foot"><span class="src">Counts from the GST edge-case audit, 3 December 2026. "SOURCE" means the bill is wrong under the law in force. "APP GAP" means the app lacked a representation.</span><span class="pg">11</span></div>
+  </section>
+
+  <!-- 12 AMBIGUITY -->
+  <section class="slide" data-title="GST: ambiguity" data-section="GST edge cases">
+    <div class="kicker" data-an><span class="num">12</span> Genuine ambiguity</div>
+    <h1 class="action" data-an style="--d:.05s">Five cases the law does not <em>settle.</em></h1>
+    <div class="rule" data-an style="--d:.08s"></div>
+    <div class="body">
+      <div class="cols c2a" data-an style="--d:.12s">
+        <div class="stack">
+          <div class="panel"><h3>Self pickup or ex-Virar to an out-of-state buyer</h3><p>6 bills. If the buyer collects in Maharashtra, the supply is intra-state. If the buyer's onward movement is the relevant movement, it is inter-state. <strong>Treatment:</strong> use the GSTIN state, flag <span class="mono">POS_AMBIGUOUS</span>, let the user decide.</p></div>
+          <div class="panel"><h3>Printer cartridges at 28%</h3><p>3 bills dated between 15.11.2017 and 26.07.2018. The 23rd Council moved them to 18%, but the 28% schedule entry survived until 18/2018. <strong>Treatment:</strong> probable violation, labelled. No automatic correction.</p></div>
+          <div class="panel"><h3>22-inch "LG LED" at 28%</h3><p>1 bill. The description does not say television or computer monitor, and the 8528 rule turns on that and screen size. <strong>Treatment:</strong> label the classification as undetermined.</p></div>
+        </div>
+        <div class="stack">
+          <div class="panel"><h3>Free Lenovo backpack</h3><p>1 line at zero on a bill that also sells a laptop. Usually part of a composite supply; if it were a separate supply to a related person, Schedule I could apply. <strong>Treatment:</strong> warn on the zero-value line.</p></div>
+          <div class="panel"><h3>State-23 buyer delivered in Maharashtra</h3><p>1 bill. The delivery address is Maharashtra and the bill charges CGST + SGST. A residual factual possibility remains that the goods moved to MP. <strong>Treatment:</strong> use the delivery state, keep the evidence visible.</p></div>
+          <div class="panel brick"><h3>The rule</h3><p style="font-size:14px;color:var(--ink)">If the law or the facts do not decide it, the app asks. A silent rate is worse than a missing feature.</p></div>
+        </div>
+      </div>
+    </div>
+    <div class="foot"><span class="src">Audit section 6. These are presented to the user with the invoice evidence; none is auto-corrected.</span><span class="pg">12</span></div>
+  </section>
+
+  <!-- 13 DUPLICATE -->
+  <section class="slide" data-title="Duplicate sales" data-section="Import safety">
+    <div class="kicker" data-an><span class="num">13</span> Duplicate safety</div>
+    <h1 class="action" data-an style="--d:.05s">The second import is now a <em>no-op.</em></h1>
+    <div class="rule" data-an style="--d:.08s"></div>
+    <div class="body">
+      <div class="cols c2a" data-an style="--d:.12s">
+        <div class="panel">
+          <h3>The key</h3>
+          <div class="mono" style="font-size:14px;line-height:1.5;color:var(--accent)">(company, party, fy, number_normalized)</div>
+          <p style="margin-top:8px">Normalization strips case, spaces, slashes, dots and hyphens. The check runs inside the same transaction as the post, before numbering. A failed duplicate consumes no number.</p>
+          <table class="tight" style="margin-top:8px">
+            <thead><tr><th>Case</th><th>Result</th></tr></thead>
+            <tbody>
+              <tr><td>Same customer, FY and reference</td><td><span class="mono">DUPLICATE_SALES_REFERENCE</span></td></tr>
+              <tr><td>Same reference, different customer</td><td>Allowed, mirroring the purchase rule</td></tr>
+              <tr><td>Cancelled invoice</td><td>The reference is free again</td></tr>
+              <tr><td>Idempotent replay</td><td>Returns the original voucher</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="stack">
+          <div class="panel brick"><h3>What the files do</h3><p>869 repeat sheets, 375 repeated invoice numbers, 94 across financial years. The 2019-20 folder stores each month twice. This is the normal shape of the data.</p></div>
+          <div class="panel tint"><h3>What the guard does</h3><p>A second import posts 0 bills and names the first voucher and date. It does not skip silently, and it does not create a second sale.</p></div>
+          <div class="panel ok"><h3>Proof</h3><p><span class="mono">4852ba3</span>. The RPC flow covers a duplicate, a different customer, blank references, a cancelled invoice and an idempotent replay.</p></div>
+        </div>
+      </div>
+      <div class="flow" data-an style="--d:.22s">
+        <div class="step"><div class="n">01</div><div class="t">First import</div><div class="d">140 sales posted, references stored</div></div>
+        <div class="step"><div class="n">02</div><div class="t">Second import</div><div class="d">same customer, FY, reference</div></div>
+        <div class="step"><div class="n">03</div><div class="t">Check</div><div class="d">inside BEGIN IMMEDIATE</div></div>
+        <div class="step"><div class="n">04</div><div class="t">Refuse</div><div class="d">0 posted, original named</div></div>
+        <div class="step"><div class="n">05</div><div class="t">Number</div><div class="d">no number consumed</div></div>
+      </div>
+    </div>
+    <div class="foot"><span class="src">Commit 4852ba3. The purchase rule is unchanged. Old sales with a null normalized reference are a backfill follow-up.</span><span class="pg">13</span></div>
+  </section>
+
+  <!-- 14 PLACE OF SUPPLY -->
+  <section class="slide" data-title="Place of supply and GSTIN" data-section="GST edge cases">
+    <div class="kicker" data-an><span class="num">14</span> Place of supply</div>
+    <h1 class="action" data-an style="--d:.05s">The GSTIN state is not the delivery <em>state.</em></h1>
+    <div class="rule" data-an style="--d:.08s"></div>
+    <div class="body">
+      <div class="cols c2a" data-an style="--d:.12s">
+        <div class="panel">
+          <h3>What decides the split now</h3>
+          <table class="tight">
+            <thead><tr><th>Bill</th><th>Evidence</th><th>Result</th></tr></thead>
+            <tbody>
+              <tr><td>State-23 GSTIN, Virar delivery</td><td>Buyer and delivery address both Maharashtra</td><td class="mono">27 / CGST + SGST</td></tr>
+              <tr><td>Gujarat buyer, Ahmedabad delivery</td><td>Printed "Gujarat - 24" and IGST footer</td><td class="mono">24 / IGST</td></tr>
+              <tr><td>Self pickup, ex-Virar</td><td>Out-of-state GSTIN, collection at Virar</td><td class="mono">GSTIN state + warning</td></tr>
+            </tbody>
+          </table>
+          <p class="note" style="margin-top:8px">The adapter reads the printed state line and the delivery block. The plan uses the mapped place of supply before the GSTIN state.</p>
+        </div>
+        <div class="stack">
+          <div class="panel tint"><h3>Why this matters</h3><p>The old order was GSTIN state first. The 2018-19 state-23 bill delivered at Virar would have posted IGST while the printed bill charged CGST + SGST.</p></div>
+          <div class="panel"><h3>GSTIN check digit</h3><p>53 checksum warnings. A format- or check-digit-invalid GSTIN is kept for matching and the printed state, but sent as null to party creation. A 14-character value no longer fails the post.</p></div>
+          <div class="panel ok"><h3>Flag, do not guess</h3><p>Self pickup, ex-Virar and an unlisted locality fall back to the GSTIN state with <span class="mono">POS_AMBIGUOUS</span>. The user sees the evidence.</p></div>
+        </div>
+      </div>
+    </div>
+    <div class="foot"><span class="src">Audit findings 4, 5 and 18. The self-pickup cases are genuinely ambiguous; the app surfaces them instead of choosing.</span><span class="pg">14</span></div>
+  </section>
+
+  <!-- 15 ONBOARDING -->
+  <section class="slide" data-title="Onboarding" data-section="First run">
+    <div class="kicker" data-an><span class="num">15</span> First run</div>
+    <h1 class="action" data-an style="--d:.05s">Import first. Number <em>second.</em></h1>
+    <div class="rule" data-an style="--d:.08s"></div>
+    <div class="body">
+      <div class="flow" data-an style="--d:.12s">
+        <div class="step"><div class="n">01</div><div class="t">Question</div><div class="d">Import from Excel or start with blank books</div></div>
+        <div class="step"><div class="n">02</div><div class="t">Import</div><div class="d">The real register goes in before numbering</div></div>
+        <div class="step"><div class="n">03</div><div class="t">Derive</div><div class="d">Sales series comes from the printed references</div></div>
+        <div class="step"><div class="n">04</div><div class="t">Resolve</div><div class="d">A bill outside the file year must move or discard</div></div>
+        <div class="step"><div class="n">05</div><div class="t">Review</div><div class="d">Continue setup shows the saved numbering</div></div>
+      </div>
+      <div class="cols c2a" data-an style="--d:.2s">
+        <div class="panel">
+          <h3>The out-of-year decision</h3>
+          <p>The file year is read from the name and can be corrected. Each bill dated in another year appears with its actual year and two choices. <strong>Move</strong> posts it in its own year. <strong>Discard</strong> leaves it out of the plan. Import stays blocked until every one is chosen.</p>
+          <p class="note">The 2024-25 fixture carries two 2025-26 bills. The test moves one and discards one.</p>
+        </div>
+        <div class="stack">
+          <div class="panel ok"><h3>Verified</h3><p>10 bills in, 8 normal and 2 outside. 1 moved, 1 discarded, 9 posted. Derived <span class="mono">SYN/{FY}/0009</span>. The discarded reference did not raise the start number.</p></div>
+          <div class="panel tint"><h3>Why before numbering</h3><p>The printed invoice numbers are the only honest source for the sales series. Asking after numbering would force the user to renumber the books they already print.</p></div>
+        </div>
+      </div>
+    </div>
+    <div class="foot"><span class="src">Commits cc3d5ae, 06eb1bb and 22f0e6b. The first-run question and the move/discard panel were verified through the app.</span><span class="pg">15</span></div>
+  </section>
+
+  <!-- 16 PERFORMANCE -->
+  <section class="slide" data-title="Renderer performance" data-section="Performance">
+    <div class="kicker" data-an><span class="num">16</span> Renderer performance</div>
+    <h1 class="action" data-an style="--d:.05s">The report no longer re-renders the <em>rail.</em></h1>
+    <div class="rule" data-an style="--d:.08s"></div>
+    <div class="body">
+      <div class="cols c2a" data-an style="--d:.12s">
+        <div class="panel">
+          <h3>Measured on the 4,722-voucher book</h3>
+          <div class="bars">
+            <div class="bar-row"><div class="bar-label">Trial balance scroll<span>non-idle work, 6 runs</span></div><div class="bar-track"><div class="bar-fill" style="width:100%"></div></div><div class="bar-val">2,036 ms</div></div>
+            <div class="bar-row"><div class="bar-label">after<span>same screen</span></div><div class="bar-track"><div class="bar-fill ok" style="width:24%"></div></div><div class="bar-val">480 ms</div></div>
+            <div class="bar-row"><div class="bar-label">New invoice JS<span>7 runs</span></div><div class="bar-track"><div class="bar-fill" style="width:100%"></div></div><div class="bar-val">228 ms</div></div>
+            <div class="bar-row"><div class="bar-label">after<span>same screen</span></div><div class="bar-track"><div class="bar-fill ok" style="width:55%"></div></div><div class="bar-val">125 ms</div></div>
+          </div>
+          <p class="note" style="margin-top:8px">Sidebar renders during the same scroll: 124 to 4. Money formatter self time: 55.7 ms to 0.</p>
+        </div>
+        <div class="stack">
+          <div class="panel tint"><h3>Change 1 / cache the formatter</h3><p><span class="mono">Intl.NumberFormat</span> is constructed per cell today. It is now cached per locale and currency. The strings are identical.</p></div>
+          <div class="panel tint"><h3>Change 2 / bail out of the scroll state</h3><p>The sidebar called <span class="mono">setScroll</span> with a new object on every scroll event, re-rendering about 40 links per frame. The functional update returns the current state when neither edge flag changes.</p></div>
+          <div class="panel warn"><h3>What we do not claim</h3><p>Native layout still dominates the report. The end-to-end trial balance total was inconclusive across sessions; the JS and function-cost reductions are the attributable wins.</p></div>
+        </div>
+      </div>
+    </div>
+    <div class="foot"><span class="src">Commit d5b36f7. Profiles captured on the release code after a reload; medians of 6-7 runs. Native layout is the next lever, not a formatter tweak.</span><span class="pg">16</span></div>
+  </section>
+
+  <!-- 17 GATE -->
+  <section class="slide" data-title="Quality gate" data-section="Release gate">
+    <div class="kicker" data-an><span class="num">17</span> Quality gate</div>
+    <h1 class="action" data-an style="--d:.05s">Every gate is a real <em>artifact.</em></h1>
+    <div class="rule" data-an style="--d:.08s"></div>
+    <div class="body">
+      <div class="cols c2a" data-an style="--d:.12s">
+        <div class="panel">
+          <h3>Verified on the release</h3>
+          <div class="checks">
+            <div class="check"><b>OK</b> 486 JavaScript tests</div>
+            <div class="check"><b>OK</b> 119 Rust tests</div>
+            <div class="check"><b>OK</b> typecheck clean</div>
+            <div class="check"><b>OK</b> lint 0 errors</div>
+            <div class="check"><b>OK</b> release binary built</div>
+            <div class="check"><b>OK</b> smoke: every screen and flow</div>
+            <div class="check"><b>OK</b> production 5 to 6 migration</div>
+            <div class="check"><b>OK</b> 140-bill real import</div>
+            <div class="check"><b>OK</b> 105-workbook corpus</div>
+            <div class="check"><b>OK</b> 4,000-group performance</div>
+          </div>
+        </div>
+        <div class="stack">
+          <div class="panel warn">
+            <h3>Still outside the local run</h3>
+            <div class="checks" style="grid-template-columns:1fr">
+              <div class="check amber"><b>WAIT</b> NSIS bundle and updater signature need the CI key</div>
+              <div class="check amber"><b>WAIT</b> exact v1.0.01 tag needs the manual release path</div>
+              <div class="check amber"><b>WAIT</b> owner approval before the push</div>
+            </div>
+          </div>
+          <div class="panel ok">
+            <h3>Migration proof</h3>
+            <p>The release binary opened a copy of the production book at migration 5 and left it at 6 with 19 groups, 23 accounts, 4 vouchers and 18 ledger lines. No row lost.</p>
+          </div>
+        </div>
+      </div>
+      <div class="flow" data-an style="--d:.22s">
+        <div class="step"><div class="n">01</div><div class="t">Backup</div><div class="d">checkpoint the 2.3 MB WAL</div></div>
+        <div class="step"><div class="n">02</div><div class="t">Build</div><div class="d">1.0.1 with the signing key</div></div>
+        <div class="step"><div class="n">03</div><div class="t">Tag</div><div class="d">v1.0.01, title 1.0.01</div></div>
+        <div class="step"><div class="n">04</div><div class="t">Install</div><div class="d">smoke on the installed build</div></div>
+        <div class="step"><div class="n">05</div><div class="t">Go</div><div class="d">owner approval</div></div>
+      </div>
+    </div>
+    <div class="foot"><span class="src">Gate run 4 December 2026. Version manifests 1.0.1; the release label is 1.0.01. Nothing was pushed.</span><span class="pg">17</span></div>
+  </section>
+
+  <!-- 18 USER OUTCOMES -->
+  <section class="slide" data-title="What improved" data-section="Outcomes">
+    <div class="kicker" data-an><span class="num">18</span> What changed for the user</div>
+    <h1 class="action" data-an style="--d:.05s">Four things a shopkeeper will <em>notice.</em></h1>
+    <div class="rule" data-an style="--d:.08s"></div>
+    <div class="body">
+      <div class="cols c2" data-an style="--d:.12s">
+        <div class="panel">
+          <h3>The balance sheet tells the truth</h3>
+          <p><strong>Before:</strong> a group subtotal that did not match its children, and asset rows indented under nothing.<br><strong>After:</strong> the group is split by account type; each subtotal matches its children.</p>
+          <span class="tag g">FIXED</span>
+        </div>
+        <div class="panel">
+          <h3>A repeated month cannot post twice</h3>
+          <p><strong>Before:</strong> the same sale imported from two files posted twice.<br><strong>After:</strong> the second import is refused by customer, year and reference, and names the first voucher.</p>
+          <span class="tag g">GUARDED</span>
+        </div>
+        <div class="panel">
+          <h3>The real workbook imports</h3>
+          <p><strong>Before:</strong> no party, no date, no GST; every line blocked.<br><strong>After:</strong> 140 bills and 320 lines at 18%, with a review before anything posts.</p>
+          <span class="tag g">105 WORKBOOKS</span>
+        </div>
+        <div class="panel">
+          <h3>Reports stop stalling</h3>
+          <p><strong>Before:</strong> the trial balance scroll re-rendered the rail on every frame.<br><strong>After:</strong> 2,036 ms to 480 ms on the same book, with the same visible output.</p>
+          <span class="tag g">MEASURED</span>
+        </div>
+      </div>
+      <div class="panel tint" data-an style="--d:.22s">
+        <p style="margin:0"><strong>The common thread:</strong> the user sees the evidence before the post. The app no longer silently defaults a rate, a place of supply, a party or a duplicate.</p>
+      </div>
+    </div>
+    <div class="foot"><span class="src">Outcomes drawn from the verified units in this release review.</span><span class="pg">18</span></div>
+  </section>
+
+  <!-- 19 OPEN -->
+  <section class="slide" data-title="Still open" data-section="Open items">
+    <div class="kicker" data-an><span class="num">19</span> What is still open</div>
+    <h1 class="action" data-an style="--d:.05s">What we did not <em>hide.</em></h1>
+    <div class="rule" data-an style="--d:.08s"></div>
+    <div class="body">
+      <div class="cols c3" data-an style="--d:.12s">
+        <div class="panel">
+          <h3>In the client data</h3>
+          <ul>
+            <li><strong>2 mixed-rate bills</strong> blocked; the user splits the source.</li>
+            <li><strong>154 B2B lines</strong> without HSN after 2021.</li>
+            <li><strong>53 GSTINs</strong> fail the check digit.</li>
+            <li><strong>63 self-pickup warnings</strong> need a place-of-supply call.</li>
+            <li><strong>2 proformas, 1 debit note</strong> skipped.</li>
+            <li><strong>2,299 date-shaped references</strong> warn.</li>
+          </ul>
+        </div>
+        <div class="panel">
+          <h3>In the code</h3>
+          <ul>
+            <li>The seed still puts input tax accounts under a liability group. The statement displays it correctly; the chart should be cleaned.</li>
+            <li><strong>parent_id</strong> has no foreign key; writes validate, the schema does not.</li>
+            <li><strong>is_active</strong> is stored but not enforced in reports.</li>
+            <li>The accounts group filter goes stale after a rename.</li>
+            <li>Onboarding can misread a date-shaped reference as a series.</li>
+          </ul>
+        </div>
+        <div class="panel">
+          <h3>In the release</h3>
+          <ul>
+            <li>The NSIS bundle and updater signature need the CI key.</li>
+            <li>The exact <span class="mono">v1.0.01</span> tag needs the manual release path.</li>
+            <li>The current semantic-release config marks releases prerelease.</li>
+            <li>Old sales with a null normalized reference need a backfill for the duplicate guard.</li>
+            <li>The owner has not approved the push.</li>
+          </ul>
+        </div>
+      </div>
+      <div class="panel brick" data-an style="--d:.22s">
+        <div class="between"><p style="margin:0"><strong>None of these is silent.</strong> Each is a review item, a warning, a blocked bill or a documented follow-up. The release does not pretend they are solved.</p><span class="tag y">DOCUMENTED</span></div>
+      </div>
+    </div>
+    <div class="foot"><span class="src">Follow-ups from the hierarchy, GST and import audits. The release gate does not depend on them except the owner go and the signing key.</span><span class="pg">19</span></div>
+  </section>
+
+  <!-- 20 NEXT GST -->
+  <section class="slide" data-title="Next GST change" data-section="Next change">
+    <div class="kicker" data-an><span class="num">20</span> The next GST change</div>
+    <h1 class="action" data-an style="--d:.05s">The next change is a date, not a <em>rate.</em></h1>
+    <div class="rule" data-an style="--d:.08s"></div>
+    <div class="body">
+      <div class="timeline" data-an style="--d:.12s">
+        <div class="tl past"><div class="d">22 Sep 2025</div><div class="tiny" style="color:var(--ink-3)">FY 2025-26</div><div class="t">GST 2.0</div><div class="x">0 / 5 / 18 / 40. 12 and 28 stop being defaults.</div><div class="tagrow"><span class="tag solid">In force</span></div></div>
+        <div class="tl past"><div class="d">1 Feb 2026</div><div class="tiny" style="color:var(--ink-3)">FY 2025-26</div><div class="t">Tobacco moves</div><div class="x">Pan masala and most tobacco to 40%. Bidis to 18%.</div><div class="tagrow"><span class="tag solid">In force</span></div></div>
+        <div class="tl past"><div class="d">1 Nov 2026</div><div class="tiny" style="color:var(--ink-3)">FY 2026-27</div><div class="t">Credit notes</div><div class="x">Post-supply discount without prior agreement; recipient reverses ITC.</div><div class="tagrow"><span class="tag solid">In force</span></div></div>
+        <div class="tl future"><div class="d">1 Jan 2027</div><div class="tiny" style="color:var(--ink-3)">FY 2026-27</div><div class="t">e-invoice widens</div><div class="x">RCM self-invoices and imported services need an IRN.</div><div class="tagrow"><span class="tag b">Notified</span></div></div>
+        <div class="tl future"><div class="d">1 Apr 2027</div><div class="tiny" style="color:var(--ink-3)">FY 2027-28</div><div class="t">Returns and ITC</div><div class="x">Registration, rule 86A and capital goods refunds.</div><div class="tagrow"><span class="tag y">Notified / proposed</span></div></div>
+      </div>
+      <div class="cols c2" data-an style="--d:.22s">
+        <div class="panel">
+          <h3>The proposal in the companion deck</h3>
+          <p>Dated rate versions, a legal basis, a condition key, sealed line snapshots, structured credit-note links, and IRP and IMS records. A six-week pilot, not a rewrite.</p>
+          <p class="note">Deck: docs/presentations/07-gst-2026-integration.html</p>
+        </div>
+        <div class="panel ok">
+          <h3>What this release already protects</h3>
+          <p>Posted bills keep their rate, HSN, description and tax amounts. The importer records the printed rate. Historical bills are not re-derived from today's defaults.</p>
+        </div>
+      </div>
+    </div>
+    <div class="foot"><span class="src">Legal positions as at 3 December 2026, from the GST change research. The 1 April 2027 return mechanism is proposed, not law.</span><span class="pg">20</span></div>
+  </section>
+
+  <!-- 21 CLOSE -->
+  <section class="slide dark" data-title="Close" data-section="Close">
+    <div class="kicker" data-an><span class="num">21</span> Close</div>
+    <h1 class="big" data-an style="--d:.05s;max-width:1100px">Ship the facts,<br>not the <em>guess.</em></h1>
+    <div class="rule" data-an style="--d:.08s"></div>
+    <div class="body">
+      <div class="cols c2a" style="flex:1;align-items:center">
+        <div class="stack" style="justify-content:center">
+          <div data-an style="--d:.14s;border-top:1px solid #2B353D;padding-top:14px">
+            <div class="mono" style="font-size:10px;color:#8E9AA3;letter-spacing:.1em">WHAT SHIPPED</div>
+            <div style="display:grid;grid-template-columns:34px 1fr;gap:10px;margin-top:12px;font-size:13px;line-height:1.45;color:#C9C2B4">
+              <div class="mono" style="color:#8FB4C8">01</div><div>A hierarchy that opens real books without changing a row or a report total.</div>
+              <div class="mono" style="color:#8FB4C8">02</div><div>An importer that reads the client's print register, not a template.</div>
+              <div class="mono" style="color:#8FB4C8">03</div><div>A GST posture that flags the source, asks on ambiguity and refuses the duplicate.</div>
+              <div class="mono" style="color:#8FB4C8">04</div><div>A renderer that stops re-rendering the rail on every scroll frame.</div>
+            </div>
+          </div>
+          <div data-an style="--d:.24s;display:grid;grid-template-columns:repeat(3,1fr);gap:18px;border-top:1px solid #2B353D;padding-top:12px">
+            <div><div class="mono" style="font-size:22px;color:#EDE9DF">0</div><div class="tiny" style="color:#8E9AA3;margin-top:3px">rows changed in migration</div></div>
+            <div><div class="mono" style="font-size:22px;color:#EDE9DF">140</div><div class="tiny" style="color:#8E9AA3;margin-top:3px">bills posted, 0 failed</div></div>
+            <div><div class="mono" style="font-size:22px;color:#EDE9DF">1.0.01</div><div class="tiny" style="color:#8E9AA3;margin-top:3px">the release label</div></div>
+          </div>
+        </div>
+        <div data-an style="--d:.3s;border-left:1px solid #2B353D;padding-left:26px;display:flex;flex-direction:column;justify-content:center">
+          <div class="mono" style="font-size:10px;color:#8E9AA3;letter-spacing:.1em;margin-bottom:10px">BEFORE THE PUSH</div>
+          <div style="font-family:var(--serif);font-style:italic;font-size:19px;line-height:1.4;color:#EDE9DF;max-width:35ch">Checkpoint the WAL. Build with the signing key. Take the backup. Then let the owner say go.</div>
+          <div class="mono" style="font-size:9px;color:#8E9AA3;margin-top:16px">NOTHING PUSHED / OWNER GO PENDING</div>
+        </div>
+      </div>
+      <div data-an style="--d:.38s;border-top:1px solid #2B353D;padding-top:10px;display:flex;justify-content:space-between;gap:30px;font-size:10.5px;color:#8E9AA3">
+        <span>Crown Books / 1.0.01 release review / 4 December 2026</span>
+        <span class="mono">THE RELEASE THAT STOPPED GUESSING</span>
+      </div>
+    </div>
+    <div class="foot"><span class="src">Counts and timings from the release audit. No client names. Nothing was pushed.</span><span class="pg">21</span></div>
+  </section>
+
+</div>
+
+<div class="nav" aria-label="Slide navigation">
+  <button id="prevBtn" type="button" aria-label="Previous slide">&#8592;</button>
+  <button id="agendaBtn" type="button" aria-label="Slide index">&#9776;</button>
+  <button id="nextBtn" type="button" aria-label="Next slide">&#8594;</button>
+</div>
+
+<div class="agenda" id="agenda" role="dialog" aria-modal="true" aria-label="Slide index">
+  <h2>Slide index</h2>
+  <div class="g" id="agendaList"></div>
+  <div class="hint">Click a slide to jump. Press G or Escape to close.</div>
+</div>
+
+<script src="vendor/gsap.min.js"></script>
+<script>
+(function(){
+  document.documentElement.classList.add('js');
+  var gsapReady = typeof window.gsap !== 'undefined';
+  if (gsapReady) document.documentElement.classList.add('gsap');
+  var stage = document.getElementById('stage');
+  var slides = Array.prototype.slice.call(document.querySelectorAll('.slide'));
+  var agenda = document.getElementById('agenda');
+  var agendaList = document.getElementById('agendaList');
+  var progress = document.getElementById('progress');
+  var sectionLabel = document.getElementById('sectionLabel');
+  var current = 0;
+  var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  function fit(){
+    var s = Math.min(window.innerWidth / 1600, window.innerHeight / 900);
+    stage.style.transform = 'translate(-50%, -50%) scale(' + s + ')';
+  }
+  window.addEventListener('resize', fit);
+  fit();
+
+  function go(n){
+    current = Math.max(0, Math.min(slides.length - 1, n));
+    slides.forEach(function(s){ s.classList.remove('on'); });
+    var s = slides[current];
+    s.classList.add('on');
+    reveal(s);
+    progress.style.width = ((current + 1) / slides.length * 100) + '%';
+    sectionLabel.textContent = s.getAttribute('data-section') || '1.0.01 release review';
+    try { history.replaceState(null, '', '#' + (current + 1)); } catch (err) { /* file protocol */ }
+  }
+  function reveal(slide){
+    if (!gsapReady || reduce) {
+      slide.querySelectorAll('[data-an]').forEach(function(el){ el.style.opacity='1'; el.style.transform='none'; });
+      return;
+    }
+    var els = slide.querySelectorAll('[data-an]');
+    gsap.killTweensOf(els);
+    gsap.fromTo(els, {opacity:0, y:14}, {opacity:1, y:0, duration:.6, stagger:.055, ease:'power2.out', clearProps:'transform'});
+  }
+  function next(){ go(current + 1); }
+  function prev(){ go(current - 1); }
+
+  document.getElementById('nextBtn').addEventListener('click', function(e){ e.stopPropagation(); next(); });
+  document.getElementById('prevBtn').addEventListener('click', function(e){ e.stopPropagation(); prev(); });
+  document.getElementById('agendaBtn').addEventListener('click', function(e){ e.stopPropagation(); agenda.classList.toggle('on'); });
+
+  document.addEventListener('keydown', function(e){
+    if ((e.key === 'Enter' || e.key === ' ') && e.target.closest('button, a, input, textarea, select')) return;
+    if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ' || e.key === 'Enter'){ e.preventDefault(); if (agenda.classList.contains('on')) return; next(); }
+    else if (e.key === 'ArrowLeft' || e.key === 'PageUp' || e.key === 'Backspace'){ e.preventDefault(); prev(); }
+    else if (e.key === 'g' || e.key === 'G'){ agenda.classList.toggle('on'); }
+    else if (e.key === 'Escape'){ agenda.classList.remove('on'); }
+    else if (e.key === 'Home'){ go(0); }
+    else if (e.key === 'End'){ go(slides.length - 1); }
+  });
+
+  document.addEventListener('click', function(e){
+    if (e.target.closest('.nav') || e.target.closest('.agenda')) return;
+    next();
+  });
+
+  var x0 = null;
+  window.addEventListener('touchstart', function(e){ x0 = e.touches[0].clientX; }, {passive: true});
+  window.addEventListener('touchend', function(e){
+    if (x0 === null) return;
+    var d = e.changedTouches[0].clientX - x0;
+    if (Math.abs(d) > 50){ d < 0 ? next() : prev(); }
+    x0 = null;
+  }, {passive: true});
+
+  slides.forEach(function(s, i){
+    var b = document.createElement('button');
+    b.innerHTML = '<i>' + String(i + 1).padStart(2, '0') + '</i><span>' + (s.getAttribute('data-title') || '') + '</span>';
+    b.addEventListener('click', function(){ agenda.classList.remove('on'); go(i); });
+    agendaList.appendChild(b);
+  });
+
+  var start = parseInt((location.hash || '').replace('#', ''), 10);
+  go(isNaN(start) ? 0 : start - 1);
+})();
+</script>
+</body>
+</html>
