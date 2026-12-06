@@ -22,3 +22,5 @@ resources/ffmpeg/
 # Tauri
 src-tauri/target
 src-tauri/gen
+
+bills/

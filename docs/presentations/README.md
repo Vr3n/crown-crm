@@ -1,6 +1,6 @@
 # Stakeholder decks
 
-Two HTML slide decks that accompany the written plan. Open either file in a browser. No build step, no server, no network.
+HTML decks and dossiers that accompany the written plan. Open any file in a browser. No build step, no server, no network.
 
 | File | Subject | Slides |
 |---|---|---|
@@ -8,6 +8,10 @@ Two HTML slide decks that accompany the written plan. Open either file in a brow
 | `02-data-flow-and-schema.html` | How a party, a bill, a receipt and a stock movement become a report | 21 |
 
 `03-e2e-flow.html` is a scrollable evidence report rather than a slide deck: 27 screenshots captured by Playwright, grouped by phase, with the commands and the coverage matrix.
+
+`04-tally-migration-plan.html` is a scrollable planning dossier for importing and exporting Tally ERP 9 and TallyPrime masters, opening balances and vouchers. It covers the canonical model, field mapping, validation gates, the export pack and the cutover. It is planning only; it does not change the application.
+
+`05-hierarchy-adjacency-list.html` is a visual field study of the account-group tree: adjacency list, recursive CTE, data movement, and a SQLite sandbox benchmark against a closure table. It is planning and experiment only; the application schema is unchanged.
 
 ## Controls
 
