@@ -11,7 +11,7 @@ use rusqlite::{
 };
 use serde_json::{json, Value};
 
-use crate::error::AppResult;
+use crate::error::{codes, AppError, AppResult};
 use crate::state::now_sqlite;
 
 use super::posting::LedgerDraft;
@@ -227,6 +227,9 @@ pub struct NewVoucher {
     pub instrument_no: Option<String>,
     pub bank_account_id: Option<i64>,
     pub reversal_of_voucher_id: Option<i64>,
+    pub filing_period_id: Option<i64>,
+    pub reference_voucher_id: Option<i64>,
+    pub reference_kind: Option<String>,
     pub idempotency_key: Option<String>,
     pub created_by: Option<i64>,
 }
@@ -276,9 +279,11 @@ pub fn insert(
            place_of_supply_state_code, narration, reference_no, status, taxable_minor, cgst_minor,
            sgst_minor, igst_minor, cess_minor, discount_minor, round_off_minor, total_minor,
            total_qty_e4, payment_method_id, instrument_no, bank_account_id, reversal_of_voucher_id,
+           filing_period_id, reference_voucher_id, reference_kind,
            idempotency_key, created_by, posted_at, posted_by
          ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 'POSTED', ?14, ?15,
-           ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30)",
+           ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32,
+           ?33)",
         params![
             header.company_id,
             header.voucher_type,
@@ -306,6 +311,9 @@ pub fn insert(
             header.instrument_no,
             header.bank_account_id,
             header.reversal_of_voucher_id,
+            header.filing_period_id,
+            header.reference_voucher_id,
+            header.reference_kind,
             header.idempotency_key,
             header.created_by,
             now_sqlite(),
@@ -313,7 +321,31 @@ pub fn insert(
         ],
     )?;
     let voucher_id = conn.last_insert_rowid();
+    insert_children(
+        conn,
+        voucher_id,
+        header.company_id,
+        lines,
+        ledger,
+        stock,
+        allocations,
+        actor_id,
+    )?;
 
+    Ok(voucher_id)
+}
+
+/// Writes every row that hangs off a voucher. The caller owns the transaction.
+fn insert_children(
+    conn: &Connection,
+    voucher_id: i64,
+    company_id: i64,
+    lines: &[NewLine],
+    ledger: &[LedgerDraft],
+    stock: &[StockMovement],
+    allocations: &[NewAllocation],
+    actor_id: Option<i64>,
+) -> AppResult<()> {
     if !lines.is_empty() {
         let mut stmt = conn.prepare(
             "INSERT INTO voucher_item_lines (
@@ -326,7 +358,7 @@ pub fn insert(
         )?;
         for line in lines {
             stmt.execute(params![
-                header.company_id,
+                company_id,
                 voucher_id,
                 line.item_id,
                 line.description,
@@ -359,7 +391,7 @@ pub fn insert(
         )?;
         for (index, line) in ledger.iter().enumerate() {
             stmt.execute(params![
-                header.company_id,
+                company_id,
                 voucher_id,
                 line.account_id,
                 line.party_id,
@@ -380,7 +412,7 @@ pub fn insert(
         )?;
         for movement in stock {
             stmt.execute(params![
-                header.company_id,
+                company_id,
                 voucher_id,
                 movement.item_id,
                 movement.godown_id,
@@ -400,7 +432,7 @@ pub fn insert(
         )?;
         for allocation in allocations {
             stmt.execute(params![
-                header.company_id,
+                company_id,
                 voucher_id,
                 allocation.to_voucher_id,
                 allocation.amount_minor,
@@ -410,7 +442,106 @@ pub fn insert(
         }
     }
 
-    Ok(voucher_id)
+    Ok(())
+}
+
+/// Replaces a posted voucher's lines and derived rows in place. The voucher id,
+/// number, series and FY stay unchanged; the previous state is written to
+/// `voucher_versions` first. The caller owns the transaction and has already
+/// checked that the filing period is open.
+pub fn replace(
+    conn: &Connection,
+    id: i64,
+    header: &NewVoucher,
+    lines: &[NewLine],
+    ledger: &[LedgerDraft],
+    stock: &[StockMovement],
+    allocations: &[NewAllocation],
+    actor_id: Option<i64>,
+    change_reason: &str,
+) -> AppResult<()> {
+    let (company_id, version): (i64, i64) = conn
+        .query_row(
+            "SELECT company_id, version FROM vouchers WHERE id = ?1",
+            params![id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?
+        .ok_or_else(|| AppError::not_found("Voucher not found"))?;
+    if company_id != header.company_id {
+        return Err(AppError::new(
+            codes::CROSS_COMPANY_REFERENCE,
+            "Voucher belongs to another company",
+        ));
+    }
+    let snapshot = find_detail(conn, company_id, id)?
+        .ok_or_else(|| AppError::not_found("Voucher not found"))?;
+    conn.execute(
+        "INSERT INTO voucher_versions
+           (company_id, voucher_id, version_no, snapshot_json, change_reason, actor_user_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![company_id, id, version, snapshot.to_string(), change_reason, actor_id],
+    )?;
+
+    conn.execute("DELETE FROM voucher_item_lines WHERE voucher_id = ?1", params![id])?;
+    conn.execute("DELETE FROM ledger_lines WHERE voucher_id = ?1", params![id])?;
+    conn.execute("DELETE FROM stock_movements WHERE voucher_id = ?1", params![id])?;
+    conn.execute(
+        "DELETE FROM bill_allocations WHERE company_id = ?1 AND from_voucher_id = ?2",
+        params![company_id, id],
+    )?;
+
+    conn.execute(
+        "UPDATE vouchers SET
+           voucher_date = ?1, due_date = ?2, party_id = ?3, place_of_supply_state_code = ?4,
+           narration = ?5, reference_no = ?6, taxable_minor = ?7, cgst_minor = ?8,
+           sgst_minor = ?9, igst_minor = ?10, cess_minor = ?11, discount_minor = ?12,
+           round_off_minor = ?13, total_minor = ?14, total_qty_e4 = ?15,
+           payment_method_id = ?16, instrument_no = ?17, bank_account_id = ?18,
+           filing_period_id = ?19, reference_voucher_id = ?20, reference_kind = ?21,
+           number_normalized = ?22, version = version + 1, posted_at = ?23, posted_by = ?24
+         WHERE company_id = ?25 AND id = ?26",
+        params![
+            header.date,
+            header.due_date,
+            header.party_id,
+            header.place_of_supply_state_code,
+            header.narration,
+            header.reference_no,
+            header.taxable_minor,
+            header.cgst_minor,
+            header.sgst_minor,
+            header.igst_minor,
+            header.cess_minor,
+            header.discount_minor,
+            header.round_off_minor,
+            header.total_minor,
+            header.total_qty_e4,
+            header.payment_method_id,
+            header.instrument_no,
+            header.bank_account_id,
+            header.filing_period_id,
+            header.reference_voucher_id,
+            header.reference_kind,
+            header.number_normalized,
+            now_sqlite(),
+            actor_id,
+            company_id,
+            id,
+        ],
+    )?;
+
+    insert_children(
+        conn,
+        id,
+        company_id,
+        lines,
+        ledger,
+        stock,
+        allocations,
+        actor_id,
+    )?;
+    Ok(())
 }
 
 struct DetailHeader {
@@ -440,6 +571,13 @@ struct DetailHeader {
     round_off_minor: i64,
     total_minor: i64,
     total_qty_e4: i64,
+    filing_period_id: Option<i64>,
+    filing_status: String,
+    filing_period_status: Option<String>,
+    filing_due_date: Option<String>,
+    reference_voucher_id: Option<i64>,
+    reference_kind: Option<String>,
+    version: i64,
 }
 
 fn user_name(conn: &Connection, id: Option<i64>) -> AppResult<Option<String>> {
@@ -453,12 +591,16 @@ fn user_name(conn: &Connection, id: Option<i64>) -> AppResult<Option<String>> {
 pub fn find_detail(conn: &Connection, company_id: i64, id: i64) -> AppResult<Option<Value>> {
     let header = conn
         .query_row(
-            "SELECT id, voucher_type, number, voucher_date, due_date, party_id,
-                    place_of_supply_state_code, narration, reference_no, status, created_at,
-                    created_by, posted_by, cancelled_at, cancelled_by, cancel_reason,
-                    taxable_minor, cgst_minor, sgst_minor, igst_minor, cess_minor, discount_minor,
-                    round_off_minor, total_minor, total_qty_e4, number_source
-             FROM vouchers WHERE company_id = ?1 AND id = ?2",
+            "SELECT v.id, v.voucher_type, v.number, v.voucher_date, v.due_date, v.party_id,
+                    v.place_of_supply_state_code, v.narration, v.reference_no, v.status,
+                    v.created_at, v.created_by, v.posted_by, v.cancelled_at, v.cancelled_by,
+                    v.cancel_reason, v.taxable_minor, v.cgst_minor, v.sgst_minor, v.igst_minor,
+                    v.cess_minor, v.discount_minor, v.round_off_minor, v.total_minor,
+                    v.total_qty_e4, v.number_source, v.filing_period_id, v.filing_status,
+                    (SELECT fp.status FROM filing_periods fp WHERE fp.id = v.filing_period_id),
+                    (SELECT fp.due_date FROM filing_periods fp WHERE fp.id = v.filing_period_id),
+                    v.reference_voucher_id, v.reference_kind, v.version
+             FROM vouchers v WHERE v.company_id = ?1 AND v.id = ?2",
             params![company_id, id],
             |row| {
                 Ok(DetailHeader {
@@ -488,6 +630,13 @@ pub fn find_detail(conn: &Connection, company_id: i64, id: i64) -> AppResult<Opt
                     total_minor: row.get(23)?,
                     total_qty_e4: row.get(24)?,
                     number_source: row.get(25)?,
+                    filing_period_id: row.get(26)?,
+                    filing_status: row.get(27)?,
+                    filing_period_status: row.get(28)?,
+                    filing_due_date: row.get(29)?,
+                    reference_voucher_id: row.get(30)?,
+                    reference_kind: row.get(31)?,
+                    version: row.get(32)?,
                 })
             },
         )
@@ -508,7 +657,7 @@ pub fn find_detail(conn: &Connection, company_id: i64, id: i64) -> AppResult<Opt
     let mut stmt = conn.prepare(
         "SELECT id, description_snapshot, hsn_snapshot, uom_snapshot, qty_e4, entered_rate_minor,
                 discount_bps, gst_rate_bps, taxable_value_minor, cgst_minor, sgst_minor,
-                igst_minor, cess_minor, line_total_minor
+                igst_minor, cess_minor, line_total_minor, item_id, rate_includes_tax, godown_id
          FROM voucher_item_lines WHERE voucher_id = ?1 ORDER BY sort_order, id",
     )?;
     let line_rows = stmt.query_map(params![header.id], map_line_row)?;
@@ -564,6 +713,44 @@ pub fn find_detail(conn: &Connection, company_id: i64, id: i64) -> AppResult<Opt
     let cancelled_by_name = user_name(conn, header.cancelled_by)?;
     let party_name = party.as_ref().map(|value| value.0.clone());
     let party_gstin = party.as_ref().and_then(|value| value.1.clone());
+    let today = crate::state::today_iso();
+    let is_bill = matches!(header.voucher_type.as_str(), "SALES" | "PURCHASE");
+    let can_edit = is_bill
+        && header.status == "POSTED"
+        && header.filing_status != "FILED"
+        && header.filing_period_status.as_deref() != Some("FILED")
+        && header
+            .filing_due_date
+            .as_deref()
+            .map(|due| due >= today.as_str())
+            .unwrap_or(false);
+    let can_reference = is_bill && header.status == "POSTED" && !can_edit;
+    let reference_number: Option<String> = match header.reference_voucher_id {
+        Some(reference_id) => conn
+            .query_row(
+                "SELECT number FROM vouchers WHERE company_id = ?1 AND id = ?2",
+                params![company_id, reference_id],
+                |row| row.get(0),
+            )
+            .optional()?,
+        None => None,
+    };
+    let mut stmt = conn.prepare(
+        "SELECT id, number, voucher_date, status
+         FROM vouchers WHERE company_id = ?1 AND reference_voucher_id = ?2 ORDER BY id",
+    )?;
+    let reference_rows = stmt.query_map(params![company_id, header.id], |row| {
+        Ok(json!({
+            "id": row.get::<_, i64>(0)?,
+            "number": row.get::<_, String>(1)?,
+            "date": row.get::<_, String>(2)?,
+            "status": row.get::<_, String>(3)?
+        }))
+    })?;
+    let mut references = Vec::new();
+    for row in reference_rows {
+        references.push(row?);
+    }
 
     Ok(Some(json!({
         "id": header.id,
@@ -597,7 +784,18 @@ pub fn find_detail(conn: &Connection, company_id: i64, id: i64) -> AppResult<Opt
         "discountMinor": header.discount_minor,
         "totalQtyE4": header.total_qty_e4,
         "placeOfSupplyStateCode": header.place_of_supply_state_code,
-        "companyName": company_name
+        "companyName": company_name,
+        "filingPeriodId": header.filing_period_id,
+        "filingStatus": header.filing_status,
+        "filingPeriodStatus": header.filing_period_status,
+        "filingDueDate": header.filing_due_date,
+        "canEdit": can_edit,
+        "canReference": can_reference,
+        "referenceVoucherId": header.reference_voucher_id,
+        "referenceKind": header.reference_kind,
+        "referenceNumber": reference_number,
+        "references": references,
+        "version": header.version
     })))
 }
 
@@ -618,7 +816,10 @@ fn map_line_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
         "gstRateBps": row.get::<_, i64>(7)?,
         "taxableMinor": row.get::<_, i64>(8)?,
         "taxMinor": tax,
-        "totalMinor": row.get::<_, i64>(13)?
+        "totalMinor": row.get::<_, i64>(13)?,
+        "itemId": row.get::<_, Option<i64>>(14)?,
+        "rateIncludesTax": row.get::<_, i64>(15)? != 0,
+        "godownId": row.get::<_, Option<i64>>(16)?
     }))
 }
 
@@ -810,14 +1011,16 @@ pub fn find_duplicate_sales_reference(
     party_id: i64,
     fy: &str,
     reference_normalized: &str,
+    exclude_id: Option<i64>,
 ) -> AppResult<Option<(String, String)>> {
     Ok(conn
         .query_row(
             "SELECT number, voucher_date FROM vouchers
              WHERE company_id = ?1 AND voucher_type = 'SALES' AND party_id = ?2
                AND fy = ?3 AND number_normalized = ?4 AND status <> 'CANCELLED'
+               AND (?5 IS NULL OR id <> ?5)
              ORDER BY id LIMIT 1",
-            params![company_id, party_id, fy, reference_normalized],
+            params![company_id, party_id, fy, reference_normalized, exclude_id],
             |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
         )
         .optional()?)

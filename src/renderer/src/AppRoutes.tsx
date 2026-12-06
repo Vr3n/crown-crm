@@ -332,6 +332,8 @@ export function AppRoutes(): React.JSX.Element {
         />
         <Route path="sales/new" element={<VoucherEntryPage type="SALES" />} />
         <Route path="purchases/new" element={<VoucherEntryPage type="PURCHASE" />} />
+        <Route path="sales/:id/edit" element={<VoucherEntryPage type="SALES" />} />
+        <Route path="purchases/:id/edit" element={<VoucherEntryPage type="PURCHASE" />} />
         <Route path="sales/:id/credit-note" element={<VoucherEntryPage type="CREDIT_NOTE" />} />
         <Route path="purchases/:id/debit-note" element={<VoucherEntryPage type="DEBIT_NOTE" />} />
         <Route path="receipts/new" element={<ReceiptEntryPage mode="RECEIPT" />} />

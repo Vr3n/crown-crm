@@ -93,9 +93,16 @@ export const postVoucherInputSchema = z.object({
   contraToAccountId: z.number().int().positive().optional().nullable(),
   paymentMethodId: z.number().int().positive().optional().nullable(),
   instrumentNo: z.string().max(80).optional().nullable(),
-  reversalOfVoucherId: z.number().int().positive().optional().nullable()
+  reversalOfVoucherId: z.number().int().positive().optional().nullable(),
+  /** The original bill this reference bill or optional credit/debit note corrects. */
+  referenceVoucherId: z.number().int().positive().optional().nullable()
 })
 export type PostVoucherInput = z.infer<typeof postVoucherInputSchema>
+
+export const updateVoucherInputSchema = postVoucherInputSchema.extend({
+  id: z.number().int().positive()
+})
+export type UpdateVoucherInput = z.infer<typeof updateVoucherInputSchema>
 
 export const voucherIdSchema = z.object({ id: z.number().int().positive() })
 
@@ -125,16 +132,19 @@ export interface VoucherListRow {
 
 export interface VoucherLineRow {
   id: number
+  itemId: number | null
   description: string
   hsn: string | null
   uom: string | null
   qtyE4: number
   rateMinor: number
+  rateIncludesTax: boolean
   discountBps: number
   gstRateBps: number
   taxableMinor: number
   taxMinor: number
   totalMinor: number
+  godownId: number | null
 }
 
 export interface VoucherAuditEntry {
@@ -158,6 +168,7 @@ export interface VoucherDetail {
   partyGstin: string | null
   narration: string | null
   referenceNo: string | null
+  placeOfSupplyStateCode: string | null
   status: 'DRAFT' | 'POSTED' | 'CANCELLED'
   createdAt: string
   createdByName: string | null
@@ -174,7 +185,58 @@ export interface VoucherDetail {
   totalMinor: number
   lines: VoucherLineRow[]
   allocations: { toVoucherId: number; toNumber: string; amountMinor: number }[]
+  filingPeriodId: number | null
+  filingStatus: 'PENDING' | 'FILED'
+  filingPeriodStatus: 'OPEN' | 'LOCKED' | 'FILED' | null
+  filingDueDate: string | null
+  canEdit: boolean
+  canReference: boolean
+  referenceVoucherId: number | null
+  referenceKind: 'REFERENCE' | 'CREDIT_NOTE' | 'DEBIT_NOTE' | null
+  referenceNumber: string | null
+  references: { id: number; number: string; date: string; status: string }[]
+  version: number
 }
+
+export interface FilingBill {
+  id: number
+  type: 'SALES' | 'PURCHASE'
+  number: string
+  date: string
+  partyName: string | null
+  taxableMinor: number
+  taxMinor: number
+  totalMinor: number
+  status: 'POSTED' | 'CANCELLED' | 'DRAFT'
+  filingStatus: 'PENDING' | 'FILED'
+  referenceVoucherId: number | null
+  canEdit: boolean
+  canReference: boolean
+}
+
+export interface FilingPeriod {
+  id: number
+  periodStart: string
+  periodEnd: string
+  dueDate: string
+  status: 'OPEN' | 'LOCKED' | 'FILED'
+  filedAt: string | null
+  filedBy: number | null
+  bills: FilingBill[]
+  totals: {
+    bills: number
+    filed: number
+    taxableMinor: number
+    taxMinor: number
+    totalMinor: number
+  }
+}
+
+export const filingMarkInputSchema = z.object({
+  periodId: z.number().int().positive(),
+  requestId: z.string().min(8).max(80)
+})
+export type FilingMarkInput = z.infer<typeof filingMarkInputSchema>
 
 export interface OutstandingBill {
   id: number

@@ -56,10 +56,13 @@ import type {
   UpdateUnitInput
 } from '../../../shared/contracts/masters'
 import type {
+  FilingMarkInput,
+  FilingPeriod,
   ListVouchersInput,
   OutstandingBill,
   OutstandingInput,
   PostVoucherInput,
+  UpdateVoucherInput,
   VoucherDetail,
   VoucherListRow
 } from '../../../shared/contracts/vouchers'
@@ -239,6 +242,8 @@ const api = {
   vouchers: {
     post: (input: PostVoucherInput): Promise<{ id: number; number: string }> =>
       call(IPC_CHANNELS.VOUCHERS_POST, input),
+    update: (input: UpdateVoucherInput): Promise<{ id: number; number: string }> =>
+      call(IPC_CHANNELS.VOUCHERS_UPDATE, input),
     get: (id: number): Promise<VoucherDetail> => call(IPC_CHANNELS.VOUCHERS_GET, { id }),
     list: (input: ListVouchersInput): Promise<VoucherListRow[]> =>
       call(IPC_CHANNELS.VOUCHERS_LIST, input),
@@ -253,6 +258,15 @@ const api = {
   invoice: {
     document: (id: number): Promise<InvoiceDocument> => call(IPC_CHANNELS.VOUCHERS_INVOICE, { id }),
     exportPdf: (id: number): Promise<ExportResult> => call(IPC_CHANNELS.INVOICE_EXPORT_PDF, { id })
+  },
+
+  filing: {
+    queue: (limit?: number): Promise<FilingPeriod[]> =>
+      call(IPC_CHANNELS.FILING_QUEUE, { limit }),
+    markFiled: (input: FilingMarkInput): Promise<{ period: FilingPeriod }> =>
+      call(IPC_CHANNELS.FILING_MARK_FILED, input),
+    unmarkFiled: (input: FilingMarkInput): Promise<{ period: FilingPeriod }> =>
+      call(IPC_CHANNELS.FILING_UNMARK_FILED, input)
   },
 
   dashboard: {

@@ -37,7 +37,8 @@ const originalApi = window.api
 
 function renderDashboard(): void {
   window.api = {
-    dashboard: { summary: vi.fn().mockResolvedValue(SUMMARY) }
+    dashboard: { summary: vi.fn().mockResolvedValue(SUMMARY) },
+    filing: { queue: vi.fn().mockResolvedValue([]) }
   } as unknown as typeof window.api
 
   const client = new QueryClient({

@@ -26,14 +26,14 @@
 
 mod invoice;
 mod posting;
-mod repo;
+pub(crate) mod repo;
 mod settlement;
 mod stock;
 
 use std::collections::HashMap;
 use std::time::Instant;
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Value};
 
 use crate::audit;
@@ -51,6 +51,7 @@ use stock::StockMovement;
 
 /// The channel the idempotency table records under.
 const POST_CHANNEL: &str = "vouchers:post";
+const UPDATE_CHANNEL: &str = "vouchers:update";
 
 /// Every chart-of-accounts key the posting engine needs before it will post.
 const REQUIRED_ACCOUNTS: [&str; 15] = [
@@ -119,6 +120,20 @@ struct PostInput {
     payment_method_id: Option<i64>,
     instrument_no: Option<String>,
     reversal_of_voucher_id: Option<i64>,
+    /// The original bill this voucher corrects. The reference bill and the
+    /// optional credit/debit note use it.
+    reference_voucher_id: Option<i64>,
+}
+
+/// The stable identity of a bill being edited. The number, series and FY are
+/// preserved; only the content and the version change.
+struct ExistingVoucher {
+    id: i64,
+    number: String,
+    series: String,
+    fy: String,
+    number_source: String,
+    number_normalized: Option<String>,
 }
 
 fn is_date_iso(value: &str) -> bool {
@@ -360,6 +375,7 @@ impl PostInput {
             payment_method_id: opt_positive(input, "paymentMethodId")?,
             instrument_no: crate::json::optional_text(input, "instrumentNo", "Instrument", 80)?,
             reversal_of_voucher_id: opt_positive(input, "reversalOfVoucherId")?,
+            reference_voucher_id: opt_positive(input, "referenceVoucherId")?,
         })
     }
 }
@@ -371,6 +387,7 @@ impl PostInput {
 pub fn dispatch(ctx: &mut Ctx<'_>, channel: &str, args: &[Value]) -> Option<AppResult<Value>> {
     match channel {
         "vouchers:post" => Some(post_voucher(ctx, arg(args, 0))),
+        "vouchers:update" => Some(update_voucher(ctx, arg(args, 0))),
         "vouchers:get" => Some(get_voucher(ctx, arg(args, 0))),
         "vouchers:list" => Some(list_vouchers(ctx, arg(args, 0))),
         "vouchers:cancel" => Some(cancel_voucher(ctx, arg(args, 0))),
@@ -500,10 +517,39 @@ fn cancel_voucher(ctx: &mut Ctx<'_>, input: &Value) -> AppResult<Value> {
         if status != "POSTED" {
             return Err(AppError::conflict("Only a posted voucher can be cancelled"));
         }
+        let (voucher_type, filing_status, period_status, filing_due): (String, String, String, Option<String>) = conn
+            .query_row(
+                "SELECT v.voucher_type, v.filing_status, fp.status, fp.due_date
+                 FROM vouchers v
+                 LEFT JOIN filing_periods fp ON fp.id = v.filing_period_id
+                 WHERE v.company_id = ?1 AND v.id = ?2",
+                rusqlite::params![company_id, id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .optional()?
+            .ok_or_else(|| AppError::not_found("Voucher not found"))?;
         if settlement::has_allocations(conn, company_id, id)? {
             return Err(AppError::conflict(
                 "Reverse the allocations against this voucher before cancelling",
             ));
+        }
+        if matches!(voucher_type.as_str(), "SALES" | "PURCHASE") {
+            if filing_status == "FILED" || period_status == "FILED" {
+                return Err(AppError::new(
+                    codes::FILED_VOUCHER,
+                    "This bill is already filed and cannot be cancelled",
+                ));
+            }
+            if filing_due
+                .as_deref()
+                .map(|due| due < crate::state::today_iso().as_str())
+                .unwrap_or(false)
+            {
+                return Err(AppError::new(
+                    codes::EDIT_WINDOW_CLOSED,
+                    "The edit window for this bill has closed. Create a reference bill instead.",
+                ));
+            }
         }
 
         repo::cancel(conn, company_id, id, &reason, Some(user_id))?;
@@ -555,7 +601,18 @@ fn post_voucher(ctx: &mut Ctx<'_>, input: &Value) -> AppResult<Value> {
     let company_id = ctx.company_id()?;
     let user_id = ctx.user_id()?;
     let fingerprint = input.to_string();
-    let result = ctx.with_tx(|ctx| post_in_tx(ctx, company_id, user_id, &parsed, &fingerprint));
+    let result = ctx.with_tx(|ctx| {
+        post_in_tx(
+            ctx,
+            company_id,
+            user_id,
+            &parsed,
+            &fingerprint,
+            POST_CHANNEL,
+            None,
+            None,
+        )
+    });
     let duration_ms = started.elapsed().as_millis() as u64;
     match &result {
         Ok(value) => logging::info(
@@ -587,19 +644,180 @@ fn required_account(keys: &HashMap<String, i64>, name: &str) -> AppResult<i64> {
     })
 }
 
+fn update_voucher(ctx: &mut Ctx<'_>, input: &Value) -> AppResult<Value> {
+    ctx.require_permission(perm::VOUCHER_POST)?;
+    let company_id = ctx.company_id()?;
+    let user_id = ctx.user_id()?;
+    let id = positive_id(input, "id")?;
+    let mut parsed = PostInput::parse(input)?;
+    let fingerprint = input.to_string();
+
+    ctx.with_tx(|ctx| {
+        let conn = ctx.db();
+        let existing: Option<(String, String, String, String, String, Option<String>, String, Option<String>, String, Option<i64>, String)> =
+            conn.query_row(
+                "SELECT v.voucher_type, v.number, v.series, v.fy, v.number_source,
+                        v.number_normalized, v.filing_status, fp.due_date, fp.status,
+                        v.reference_voucher_id, v.status
+                 FROM vouchers v
+                 LEFT JOIN filing_periods fp ON fp.id = v.filing_period_id
+                 WHERE v.company_id = ?1 AND v.id = ?2",
+                rusqlite::params![company_id, id],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                        row.get(6)?,
+                        row.get(7)?,
+                        row.get(8)?,
+                        row.get(9)?,
+                        row.get(10)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let Some((
+            voucher_type,
+            number,
+            series,
+            fy,
+            number_source,
+            number_normalized,
+            filing_status,
+            due_date,
+            period_status,
+            reference_id,
+            status,
+        )) = existing
+        else {
+            return Err(AppError::not_found("Voucher not found"));
+        };
+        if status != "POSTED" {
+            return Err(AppError::conflict("Only a posted bill can be edited"));
+        }
+        if !matches!(voucher_type.as_str(), "SALES" | "PURCHASE") {
+            return Err(AppError::validation("Only sales and purchase bills can be edited"));
+        }
+        if filing_status == "FILED" || period_status == "FILED" {
+            return Err(AppError::new(
+                codes::FILED_VOUCHER,
+                "This bill is already filed and cannot be edited",
+            ));
+        }
+        if due_date.as_deref().map(|due| due < crate::state::today_iso().as_str()).unwrap_or(true) {
+            return Err(AppError::new(
+                codes::EDIT_WINDOW_CLOSED,
+                "The edit window for this bill has closed",
+            ));
+        }
+        if parsed.voucher_type != voucher_type {
+            return Err(AppError::validation("The voucher type cannot be changed"));
+        }
+        if let Some(sent_number) = opt_trimmed(input, "number") {
+            if sent_number != number {
+                return Err(AppError::validation("The invoice number cannot be changed"));
+            }
+        }
+        if settlement::has_allocations(conn, company_id, id)? {
+            return Err(AppError::conflict(
+                "Reverse the allocations against this bill before editing it",
+            ));
+        }
+        let target_period = crate::filing::ensure_period(conn, company_id, &parsed.date)?;
+        let (target_status, target_due): (String, String) = conn
+            .query_row(
+                "SELECT status, due_date FROM filing_periods WHERE company_id = ?1 AND id = ?2",
+                rusqlite::params![company_id, target_period],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+        if target_status == "FILED" {
+            return Err(AppError::new(
+                codes::FILED_VOUCHER,
+                "The target filing period is already filed",
+            ));
+        }
+        if target_due.as_str() < crate::state::today_iso().as_str() {
+            return Err(AppError::new(
+                codes::EDIT_WINDOW_CLOSED,
+                "The bill cannot be moved into a closed filing period",
+            ));
+        }
+        if parsed.voucher_type == "SALES" {
+            if let Some(normalized) = parsed
+                .reference_no
+                .as_deref()
+                .map(numbering::normalize_supplier_bill_number)
+                .filter(|normalized| !normalized.is_empty())
+            {
+                let party_id = parsed
+                    .party_id
+                    .ok_or_else(|| AppError::new(codes::PARTY_NOT_ALLOWED, "Select a customer"))?;
+                let company = crate::identity::repo::find_company(conn, company_id)?
+                    .ok_or_else(|| AppError::not_found("Company not found"))?;
+                let fy = numbering::financial_year_label(&parsed.date, company.fy_start_month);
+                if let Some((existing_number, existing_date)) =
+                    repo::find_duplicate_sales_reference(
+                        conn,
+                        company_id,
+                        party_id,
+                        &fy,
+                        &normalized,
+                        Some(id),
+                    )?
+                {
+                    return Err(AppError::new(
+                        codes::DUPLICATE_SALES_REFERENCE,
+                        format!(
+                            "Invoice {existing_number} dated {existing_date} is already recorded for this customer"
+                        ),
+                    ));
+                }
+            }
+        }
+        parsed.reference_voucher_id = parsed.reference_voucher_id.or(reference_id);
+        let before = repo::find_detail(conn, company_id, id)?
+            .ok_or_else(|| AppError::not_found("Voucher not found"))?;
+        let existing = ExistingVoucher {
+            id,
+            number,
+            series,
+            fy,
+            number_source,
+            number_normalized,
+        };
+        post_in_tx(
+            ctx,
+            company_id,
+            user_id,
+            &parsed,
+            &fingerprint,
+            UPDATE_CHANNEL,
+            Some(&existing),
+            Some(&before),
+        )
+    })
+}
+
 fn post_in_tx(
     ctx: &mut Ctx<'_>,
     company_id: i64,
     user_id: i64,
     input: &PostInput,
     fingerprint: &str,
+    channel: &str,
+    existing: Option<&ExistingVoucher>,
+    before: Option<&Value>,
 ) -> AppResult<Value> {
     let conn = ctx.db();
 
     // Idempotency: a replay of the same payload returns the stored response, a
     // replay with a different payload is a conflict.
     if let Some((stored, response)) =
-        repo::find_idempotency(conn, company_id, POST_CHANNEL, &input.request_id)?
+        repo::find_idempotency(conn, company_id, channel, &input.request_id)?
     {
         if stored.as_deref() != Some(fingerprint) {
             return Err(AppError::new(
@@ -672,6 +890,73 @@ fn post_in_tx(
         && party_accounts.creditor.is_none()
     {
         return Err(AppError::new(codes::PARTY_NOT_ALLOWED, "This party is not a supplier"));
+    }
+
+    // A reference bill or an optional credit/debit note points at the original.
+    // The original must be posted and already outside its edit window.
+    let reference_kind = if let Some(reference_id) = input.reference_voucher_id {
+        let original: Option<(String, String, String, Option<String>)> = conn
+            .query_row(
+                "SELECT v.voucher_type, v.status, v.filing_status, fp.due_date
+                 FROM vouchers v
+                 LEFT JOIN filing_periods fp ON fp.id = v.filing_period_id
+                 WHERE v.company_id = ?1 AND v.id = ?2",
+                rusqlite::params![company_id, reference_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .optional()?;
+        let Some((original_type, original_status, original_filing, original_due)) = original else {
+            return Err(AppError::not_found("Original bill not found"));
+        };
+        let expected = match input.voucher_type.as_str() {
+            "CREDIT_NOTE" => "SALES",
+            "DEBIT_NOTE" => "PURCHASE",
+            other => other,
+        };
+        if original_type != expected {
+            return Err(AppError::validation(
+                "The original bill is not the same document type",
+            ));
+        }
+        if original_status != "POSTED" {
+            return Err(AppError::conflict("The original bill is not posted"));
+        }
+        let locked = original_filing == "FILED"
+            || original_due
+                .as_deref()
+                .map(|due| due < crate::state::today_iso().as_str())
+                .unwrap_or(true);
+        if !locked {
+            return Err(AppError::validation(
+                "This bill is still editable. Edit it instead of creating a reference bill.",
+            ));
+        }
+        Some(match input.voucher_type.as_str() {
+            "CREDIT_NOTE" => "CREDIT_NOTE".to_string(),
+            "DEBIT_NOTE" => "DEBIT_NOTE".to_string(),
+            _ => "REFERENCE".to_string(),
+        })
+    } else {
+        None
+    };
+
+    let filing_period_id = if is_line_voucher {
+        Some(crate::filing::ensure_period(conn, company_id, &input.date)?)
+    } else {
+        None
+    };
+    if let Some(period_id) = filing_period_id {
+        let status: String = conn.query_row(
+            "SELECT status FROM filing_periods WHERE company_id = ?1 AND id = ?2",
+            rusqlite::params![company_id, period_id],
+            |row| row.get(0),
+        )?;
+        if status == "FILED" {
+            return Err(AppError::new(
+                codes::FILED_VOUCHER,
+                "This filing period is already filed. Choose a date in an open period.",
+            ));
+        }
     }
 
     let place_of_supply = input
@@ -962,7 +1247,15 @@ fn post_in_tx(
     )?;
 
     let (number, fy, series, number_source, number_normalized) =
-        if input.voucher_type == "PURCHASE" {
+        if let Some(existing) = existing {
+            (
+                existing.number.clone(),
+                existing.fy.clone(),
+                existing.series.clone(),
+                existing.number_source.clone(),
+                existing.number_normalized.clone(),
+            )
+        } else if input.voucher_type == "PURCHASE" {
             match (&input.supplier_bill_no, input.supplier_bill_missing) {
                 (Some(bill_no), _) => {
                     let party_id = party.as_ref().map(|party| party.id).ok_or_else(|| {
@@ -1037,6 +1330,7 @@ fn post_in_tx(
                         party_id,
                         &fy,
                         normalized,
+                        None,
                     )?
                 {
                     return Err(AppError::new(
@@ -1056,6 +1350,16 @@ fn post_in_tx(
             )?;
             (number, fy, series, "INTERNAL".to_string(), reference_normalized)
         };
+
+    let number_normalized = if existing.is_some() && input.voucher_type == "SALES" {
+        input
+            .reference_no
+            .as_deref()
+            .map(numbering::normalize_supplier_bill_number)
+            .filter(|normalized| !normalized.is_empty())
+    } else {
+        number_normalized
+    };
 
     let due_date = match &input.due_date {
         Some(value) => Some(value.clone()),
@@ -1142,34 +1446,52 @@ fn post_in_tx(
         instrument_no: input.instrument_no.clone(),
         bank_account_id: input.cash_account_id,
         reversal_of_voucher_id: input.reversal_of_voucher_id,
+        filing_period_id,
+        reference_voucher_id: input.reference_voucher_id,
+        reference_kind,
         idempotency_key: Some(input.request_id.clone()),
         created_by: Some(user_id),
     };
 
-    let id = match repo::insert(
-        conn,
-        &header,
-        &new_lines,
-        &ledger,
-        &stock_movements,
-        &new_allocations,
-        Some(user_id),
-    ) {
-        Ok(id) => id,
-        Err(err)
-            if err.code == codes::CONFLICT
-                && err.message.contains("vouchers.company_id") =>
-        {
-            return Err(if supplier_numbered {
-                AppError::new(
-                    codes::DUPLICATE_SUPPLIER_BILL,
-                    "This supplier bill number is already recorded for this supplier",
-                )
-            } else {
-                AppError::new(codes::NUMBER_COLLISION, "Voucher number collision, try again")
-            });
+    let id = if let Some(existing) = existing {
+        repo::replace(
+            conn,
+            existing.id,
+            &header,
+            &new_lines,
+            &ledger,
+            &stock_movements,
+            &new_allocations,
+            Some(user_id),
+            "Edited within the filing window",
+        )?;
+        existing.id
+    } else {
+        match repo::insert(
+            conn,
+            &header,
+            &new_lines,
+            &ledger,
+            &stock_movements,
+            &new_allocations,
+            Some(user_id),
+        ) {
+            Ok(id) => id,
+            Err(err)
+                if err.code == codes::CONFLICT
+                    && err.message.contains("vouchers.company_id") =>
+            {
+                return Err(if supplier_numbered {
+                    AppError::new(
+                        codes::DUPLICATE_SUPPLIER_BILL,
+                        "This supplier bill number is already recorded for this supplier",
+                    )
+                } else {
+                    AppError::new(codes::NUMBER_COLLISION, "Voucher number collision, try again")
+                });
+            }
+            Err(err) => return Err(err),
         }
-        Err(err) => return Err(err),
     };
 
     audit::record(
@@ -1177,8 +1499,8 @@ fn post_in_tx(
         company_id,
         "VOUCHER",
         id,
-        "POST",
-        None,
+        if existing.is_some() { "UPDATE" } else { "POST" },
+        before,
         Some(&json!({ "type": input.voucher_type, "number": number })),
         Some(user_id),
     )?;
@@ -1187,7 +1509,7 @@ fn post_in_tx(
     repo::insert_idempotency(
         conn,
         company_id,
-        POST_CHANNEL,
+        channel,
         &input.request_id,
         fingerprint,
         &response.to_string(),
@@ -1376,6 +1698,9 @@ fn opening_in_tx(
         instrument_no: None,
         bank_account_id: None,
         reversal_of_voucher_id: None,
+        filing_period_id: None,
+        reference_voucher_id: None,
+        reference_kind: None,
         idempotency_key: None,
         created_by: Some(user_id),
     };

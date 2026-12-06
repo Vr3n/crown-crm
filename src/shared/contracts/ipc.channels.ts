@@ -62,12 +62,18 @@ export const IPC_CHANNELS = {
 
   // Vouchers
   VOUCHERS_POST: 'vouchers:post',
+  VOUCHERS_UPDATE: 'vouchers:update',
   VOUCHERS_GET: 'vouchers:get',
   VOUCHERS_LIST: 'vouchers:list',
   VOUCHERS_CANCEL: 'vouchers:cancel',
   VOUCHERS_OUTSTANDING: 'vouchers:outstanding',
   VOUCHERS_POST_OPENING: 'vouchers:postOpening',
   VOUCHERS_INVOICE: 'vouchers:invoice',
+
+  // GST filing periods
+  FILING_QUEUE: 'filing:queue',
+  FILING_MARK_FILED: 'filing:markFiled',
+  FILING_UNMARK_FILED: 'filing:unmarkFiled',
 
   // Global search
   SEARCH_QUERY: 'search:query',

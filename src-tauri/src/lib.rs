@@ -1,3 +1,4 @@
+#![recursion_limit = "256"]
 //! Crown Books desktop shell.
 //!
 //! Electron's main process is replaced by this crate: the React renderer talks
@@ -13,6 +14,7 @@ pub mod db;
 pub mod debug;
 pub mod error;
 pub mod export;
+pub mod filing;
 pub mod identity;
 pub mod json;
 pub mod license;

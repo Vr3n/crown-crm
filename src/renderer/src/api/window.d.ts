@@ -56,10 +56,13 @@ import type {
   UpdateUnitInput
 } from '../../../shared/contracts/masters'
 import type {
+  FilingMarkInput,
+  FilingPeriod,
   ListVouchersInput,
   OutstandingBill,
   OutstandingInput,
   PostVoucherInput,
+  UpdateVoucherInput,
   VoucherDetail,
   VoucherListRow
 } from '../../../shared/contracts/vouchers'
@@ -146,6 +149,7 @@ declare global {
       }
       vouchers: {
         post: (input: PostVoucherInput) => Promise<{ id: number; number: string }>
+        update: (input: UpdateVoucherInput) => Promise<{ id: number; number: string }>
         get: (id: number) => Promise<VoucherDetail>
         list: (input: ListVouchersInput) => Promise<VoucherListRow[]>
         cancel: (id: number, reason: string) => Promise<void>
@@ -155,6 +159,11 @@ declare global {
       invoice: {
         document: (id: number) => Promise<InvoiceDocument>
         exportPdf: (id: number) => Promise<ExportResult>
+      }
+      filing: {
+        queue: (limit?: number) => Promise<FilingPeriod[]>
+        markFiled: (input: FilingMarkInput) => Promise<{ period: FilingPeriod }>
+        unmarkFiled: (input: FilingMarkInput) => Promise<{ period: FilingPeriod }>
       }
       dashboard: {
         summary: () => Promise<DashboardSummary>

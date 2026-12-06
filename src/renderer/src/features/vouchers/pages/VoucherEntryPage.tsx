@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Plus, Receipt, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -8,7 +8,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { cn } from '@/lib/utils'
 import { formatMinor, minorToMajor, parseToMinor } from '@/lib/money'
 import type { ItemRow, PartyRow } from '../../../../../shared/contracts/masters'
-import type { PostVoucherInput } from '../../../../../shared/contracts/vouchers'
+import type { PostVoucherInput, VoucherLineRow } from '../../../../../shared/contracts/vouchers'
 import {
   applyBps,
   grossFromExclusive,
@@ -141,6 +141,13 @@ function addDays(iso: string, days: number): string {
   return todayIso(date)
 }
 
+function displayDate(iso: string | null | undefined): string {
+  if (!iso) return '-'
+  const date = new Date(`${iso}T00:00:00`)
+  if (Number.isNaN(date.getTime())) return iso
+  return date.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+}
+
 function blankLine(): EntryLine {
   return {
     key: crypto.randomUUID(),
@@ -153,6 +160,21 @@ function blankLine(): EntryLine {
     rateIncludesTax: false,
     disc: '0',
     gst: '0'
+  }
+}
+
+function lineFromRow(line: VoucherLineRow): EntryLine {
+  return {
+    key: crypto.randomUUID(),
+    itemId: line.itemId,
+    description: line.description,
+    hsn: line.hsn ?? '',
+    qty: String(line.qtyE4 / 10_000),
+    uom: line.uom ?? '',
+    rate: minorToMajor(line.rateMinor, 'INR'),
+    rateIncludesTax: line.rateIncludesTax,
+    disc: String(line.discountBps / 100),
+    gst: String(line.gstRateBps / 100)
   }
 }
 
@@ -229,11 +251,24 @@ function previewTotals(
 
 export function VoucherEntryPage({ type }: { type: LineType }): React.JSX.Element {
   const navigate = useNavigate()
+  const params = useParams()
+  const [search] = useSearchParams()
   const queryClient = useQueryClient()
   const partyRef = useRef<HTMLButtonElement>(null)
   const supplierBillRef = useRef<HTMLInputElement>(null)
   const role = type === 'SALES' || type === 'CREDIT_NOTE' ? 'CUSTOMER' : 'SUPPLIER'
   const isPurchase = type === 'PURCHASE'
+  const parseId = (value?: string | null): number | null => {
+    const parsed = Number(value)
+    return Number.isInteger(parsed) && parsed > 0 ? parsed : null
+  }
+  const editingId = type === 'SALES' || type === 'PURCHASE' ? parseId(params.id) : null
+  const referenceId =
+    parseId(search.get('reference')) ??
+    (type === 'CREDIT_NOTE' || type === 'DEBIT_NOTE' ? parseId(params.id) : null)
+  const originalId = editingId ?? referenceId
+  const editing = editingId !== null
+  const prefilled = useRef<number | null>(null)
   const [partyId, setPartyId] = useState<number | null>(null)
   const [partyOpen, setPartyOpen] = useState(false)
   const [partyDialogOpen, setPartyDialogOpen] = useState(false)
@@ -264,6 +299,28 @@ export function VoucherEntryPage({ type }: { type: LineType }): React.JSX.Elemen
     queryFn: () => window.api.units.list({ includeInactive: false }),
     enabled: itemDialogKey !== null
   })
+  const original = useQuery({
+    queryKey: ['voucher', originalId],
+    queryFn: () => window.api.vouchers.get(originalId as number),
+    enabled: originalId !== null
+  })
+
+  useEffect(() => {
+    const voucher = original.data
+    if (!voucher || prefilled.current === voucher.id) return
+    prefilled.current = voucher.id
+    setPartyId(voucher.partyId)
+    setDate(editing ? voucher.date : todayIso())
+    setDueDate(editing ? (voucher.dueDate ?? '') : '')
+    setSupplierBillNo(editing && voucher.numberSource === 'SUPPLIER' ? voucher.number : '')
+    setSupplierBillMissing(
+      editing && type === 'PURCHASE' && voucher.numberSource !== 'SUPPLIER'
+    )
+    setReference(editing ? (voucher.referenceNo ?? '') : '')
+    setPlaceOfSupply(voucher.placeOfSupplyStateCode ?? '')
+    setNarration(voucher.narration ?? '')
+    setLines(voucher.lines.length > 0 ? voucher.lines.map(lineFromRow) : [blankLine()])
+  }, [editing, original.data, type])
 
   const cessByItem = new Map(items.map((item) => [item.id, item.cessRateBps]))
   const party = parties.find((row) => row.id === partyId) ?? null
@@ -295,10 +352,15 @@ export function VoucherEntryPage({ type }: { type: LineType }): React.JSX.Elemen
             : ''
 
   const post = useMutation({
-    mutationFn: (input: PostVoucherInput) => window.api.vouchers.post(input),
+    mutationFn: (input: PostVoucherInput) =>
+      editing
+        ? window.api.vouchers.update({ ...input, id: editingId as number })
+        : window.api.vouchers.post(input),
     onSuccess: (result) => {
-      toast.success(`Posted ${result.number}`)
+      toast.success(`${editing ? 'Updated' : 'Posted'} ${result.number}`)
       void queryClient.invalidateQueries({ queryKey: ['vouchers'] })
+      void queryClient.invalidateQueries({ queryKey: ['voucher', result.id] })
+      void queryClient.invalidateQueries({ queryKey: ['filing'] })
       navigate(`/vouchers/${result.id}`)
     }
   })
@@ -340,7 +402,8 @@ export function VoucherEntryPage({ type }: { type: LineType }): React.JSX.Elemen
         gstRateBps: toBps(line.gst, 5_000)
       })),
       journalLines: [],
-      allocations: []
+      allocations: [],
+      referenceVoucherId: editing ? null : originalId
     })
   }
 
@@ -456,10 +519,14 @@ export function VoucherEntryPage({ type }: { type: LineType }): React.JSX.Elemen
                 {headerIdentity} · {meta.title}
               </p>
               <h1 className="mt-1 font-heading text-[1.5rem] font-semibold leading-none tracking-tight">
-                New {meta.title.toLowerCase()}
+                {editing ? 'Edit' : 'New'} {meta.title.toLowerCase()}
               </h1>
               <p className="mt-1.5 text-[0.8125rem] text-muted-foreground">
-                Party and dates, then lines, then review and post.
+                {editing
+                  ? `Invoice number ${original.data?.number ?? ''} stays fixed. Only the content changes.`
+                  : original.data
+                    ? `Against ${original.data.number}. This is a new ${meta.title.toLowerCase()}.`
+                    : 'Party and dates, then lines, then review and post.'}
               </p>
             </div>
           </div>
@@ -468,6 +535,26 @@ export function VoucherEntryPage({ type }: { type: LineType }): React.JSX.Elemen
           </span>
         </div>
       </header>
+
+      {original.data ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 border border-border bg-muted/30 px-4 py-3 text-[0.8125rem]">
+          <div>
+            <span className="font-mono text-[0.6875rem] uppercase tracking-[0.16em] text-muted-foreground">
+              {editing ? 'Editing window' : type === 'CREDIT_NOTE' || type === 'DEBIT_NOTE' ? 'Optional note' : 'Reference'}
+            </span>
+            <p className="mt-1 text-foreground">
+              {editing
+                ? `Editable until ${displayDate(original.data.filingDueDate)}. The invoice number ${original.data.number} stays fixed.`
+                : type === 'CREDIT_NOTE' || type === 'DEBIT_NOTE'
+                  ? `Optional ${meta.title.toLowerCase()} against ${original.data.number}. The original is not changed.`
+                  : `New ${meta.title.toLowerCase()} against ${original.data.number}. The original is not changed.`}
+            </p>
+          </div>
+          <span className={cn('font-mono text-[0.6875rem] uppercase tracking-[0.14em]', accent.text)}>
+            {editing ? 'Same bill' : 'New document'}
+          </span>
+        </div>
+      ) : null}
 
       <Section
         step={1}

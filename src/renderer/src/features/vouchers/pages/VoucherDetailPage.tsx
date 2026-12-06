@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from 'react-router-dom'
-import { ArrowLeft, Ban, FileDown, Printer } from 'lucide-react'
+import { ArrowLeft, Ban, CopyPlus, FileDown, Pencil, Printer } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { StatusPill } from '@/components/ui/status-pill'
@@ -16,6 +16,7 @@ import {
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { formatMinor } from '@/lib/money'
+import { cn } from '@/lib/utils'
 import { can, useSession } from '@/context/session-context'
 import type { VoucherType } from '../../../../../shared/contracts/vouchers'
 
@@ -89,6 +90,7 @@ export function VoucherDetailPage({ id }: { id: number }): React.JSX.Element {
   const navigate = useNavigate()
   const session = useSession()
   const mayCancel = can(session.permissions, session.isSuper, 'voucher.cancel')
+  const mayEdit = can(session.permissions, session.isSuper, 'voucher.post')
   const [open, setOpen] = useState(false)
   const [reason, setReason] = useState('')
 
@@ -157,6 +159,46 @@ export function VoucherDetailPage({ id }: { id: number }): React.JSX.Element {
           Back
         </Link>
         <div className="flex items-center gap-2">
+          {mayEdit && data.canEdit ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => navigate(`/${data.type === 'SALES' ? 'sales' : 'purchases'}/${id}/edit`)}
+            >
+              <Pencil className="size-3.5" />
+              Edit bill
+            </Button>
+          ) : null}
+          {mayEdit && data.canReference ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() =>
+                navigate(`/${data.type === 'SALES' ? 'sales' : 'purchases'}/new?reference=${id}`)
+              }
+            >
+              <CopyPlus className="size-3.5" />
+              Create reference bill
+            </Button>
+          ) : null}
+          {mayEdit && data.canReference ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() =>
+                navigate(
+                  data.type === 'SALES'
+                    ? `/sales/${id}/credit-note`
+                    : `/purchases/${id}/debit-note`
+                )
+              }
+            >
+              {data.type === 'SALES' ? 'Credit note (optional)' : 'Debit note (optional)'}
+            </Button>
+          ) : null}
           <Button
             type="button"
             variant="outline"
@@ -178,7 +220,9 @@ export function VoucherDetailPage({ id }: { id: number }): React.JSX.Element {
               {exportInvoice.isPending ? 'Preparing…' : 'Export PDF'}
             </Button>
           ) : null}
-          {data.status === 'POSTED' && mayCancel ? (
+          {data.status === 'POSTED' &&
+          mayCancel &&
+          (!isInvoice || data.canEdit) ? (
             <Button
               type="button"
               variant="outline"
@@ -192,6 +236,30 @@ export function VoucherDetailPage({ id }: { id: number }): React.JSX.Element {
           ) : null}
         </div>
       </div>
+
+      {isInvoice && data.status === 'POSTED' ? (
+        <div
+          className={cn(
+            'flex flex-wrap items-center justify-between gap-2 border px-4 py-2.5 text-[0.8125rem]',
+            data.filingStatus === 'FILED'
+              ? 'border-success/40 bg-success-soft/40 text-success'
+              : data.canEdit
+                ? 'border-primary/30 bg-accent-soft/40 text-foreground'
+                : 'border-warning/40 bg-warning-soft/40 text-warning'
+          )}
+        >
+          <span className="font-mono text-[0.6875rem] uppercase tracking-[0.16em]">
+            GST filing
+          </span>
+          <span>
+            {data.filingStatus === 'FILED' || data.filingPeriodStatus === 'FILED'
+              ? 'Filed and locked. Corrections use a reference bill.'
+              : data.canEdit
+                ? `Editable until ${displayDate(data.filingDueDate)}. The invoice number stays fixed.`
+                : 'The edit window has closed. Create a reference bill to correct it.'}
+          </span>
+        </div>
+      ) : null}
 
       <div className="hidden print:block">
         <p className="font-heading text-[1.25rem] font-semibold">
@@ -252,6 +320,38 @@ export function VoucherDetailPage({ id }: { id: number }): React.JSX.Element {
             ) : null}
           </div>
         </div>
+
+        {data.referenceNumber || data.references.length > 0 ? (
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-border bg-muted/25 px-5 py-2.5 text-[0.8125rem]">
+            {data.referenceNumber ? (
+              <span>
+                Against{' '}
+                <Link
+                  to={`/vouchers/${data.referenceVoucherId}`}
+                  className="font-mono text-primary hover:underline"
+                >
+                  {data.referenceNumber}
+                </Link>
+              </span>
+            ) : null}
+            {data.references.length > 0 ? (
+              <span className="text-muted-foreground">
+                Reference bills:{' '}
+                {data.references.map((reference, index) => (
+                  <span key={reference.id}>
+                    {index > 0 ? ', ' : ''}
+                    <Link
+                      to={`/vouchers/${reference.id}`}
+                      className="font-mono text-primary hover:underline"
+                    >
+                      {reference.number}
+                    </Link>
+                  </span>
+                ))}
+              </span>
+            ) : null}
+          </div>
+        ) : null}
 
         {data.lines.length > 0 ? (
           <table className="w-full border-collapse text-[0.875rem]">

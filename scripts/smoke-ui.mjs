@@ -460,6 +460,7 @@ try {
   text = await waitForText(['where the books stand today'], 25_000)
   check('the dashboard renders for the signed-in owner', text.includes(COMPANY), text.replace(/\s+/g, ' ').slice(0, 220))
   check('the dashboard shows the setup checklist', text.includes('Number your vouchers'))
+  check('the dashboard shows the GST filing queue', text.includes('GST filing queue'))
 
   // -------------------------------------------------------------------
   // Item dialog layout: wide, no scroll, tinted price panels on one row
@@ -706,6 +707,8 @@ try {
   text = await goto(`/vouchers/${voucherId}`, ['INV/0001'])
   check('the voucher detail shows the number', text.includes('INV/0001'))
   check('the voucher detail shows the taxed total', text.includes('590.00'), 'expected 2 x 250.00 + 18%')
+  check('a locked bill offers a reference bill', text.includes('Create reference bill'))
+  check('a locked bill offers the optional credit note', text.includes('Credit note (optional)'))
 
   text = await goto('/parties', [PARTY])
   check('the party list shows the new party', text.includes(PARTY))

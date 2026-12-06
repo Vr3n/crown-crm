@@ -16,6 +16,7 @@ import { useSession } from '@/context/session-context'
 import { formatMinor } from '@/lib/money'
 import { AgeingChart, MonthlyFlowChart } from '@/components/charts/dashboard-charts'
 import { SetupChecklist } from '../components/setup-checklist'
+import { FilingQueue } from '../../filing/components/filing-queue'
 import type {
   AttentionItem,
   DashboardSummary,
@@ -170,6 +171,8 @@ export function DashboardPage(): React.JSX.Element {
           loading={isLoading}
         />
       </section>
+
+      <FilingQueue />
 
       <div
         className={

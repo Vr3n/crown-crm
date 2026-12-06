@@ -394,8 +394,43 @@ fn full_rpc_flow() {
     );
 
     // --- cancel, then re-login ------------------------------------------
-    app.call("vouchers:cancel", json!({ "id": voucher_id, "reason": "Wrong customer" }));
-    let cancelled = app.call("vouchers:get", json!({ "id": voucher_id }));
+    // The April bill is in a closed filing period. Cancelling it is refused;
+    // the user must create a reference bill. A current-month bill can still be
+    // cancelled.
+    assert_eq!(
+        app.call_err(
+            "vouchers:cancel",
+            json!({ "id": voucher_id, "reason": "Late cancellation" })
+        ),
+        "EDIT_WINDOW_CLOSED"
+    );
+    let cancellable = app.call(
+        "vouchers:post",
+        json!({
+            "requestId": "it-cancel-open-0001",
+            "type": "SALES",
+            "date": "2026-12-05",
+            "partyId": party_id,
+            "placeOfSupplyStateCode": "27",
+            "lines": [{
+                "itemId": item_id,
+                "description": "Toor Dal 1kg",
+                "hsn": "0713",
+                "uom": "nos",
+                "qtyE4": 10000,
+                "rateMinor": 10000,
+                "discountBps": 0,
+                "gstRateBps": 1800,
+                "godownId": godown_id
+            }]
+        }),
+    );
+    let cancellable_id = cancellable["id"].as_i64().expect("cancellable id");
+    app.call(
+        "vouchers:cancel",
+        json!({ "id": cancellable_id, "reason": "Wrong customer" }),
+    );
+    let cancelled = app.call("vouchers:get", json!({ "id": cancellable_id }));
     assert_eq!(cancelled["status"], json!("CANCELLED"));
 
     assert_eq!(app.call("identity:logout", Value::Null), json!(true));
@@ -834,7 +869,7 @@ fn supplier_bill_numbering_flow() {
         json!({
             "requestId": "supplier-bill-post-0001",
             "type": "PURCHASE",
-            "date": "2026-04-10",
+            "date": "2026-12-05",
             "partyId": supplier_a,
             "placeOfSupplyStateCode": "27",
             "supplierBillNo": "  TC/2026-27/583  ",
@@ -878,7 +913,7 @@ fn supplier_bill_numbering_flow() {
     );
     assert_eq!(duplicate.code, "DUPLICATE_SUPPLIER_BILL", "duplicate: {duplicate:?}");
     assert!(duplicate.message.contains("TC/2026-27/583"), "{}", duplicate.message);
-    assert!(duplicate.message.contains("2026-04-10"), "{}", duplicate.message);
+    assert!(duplicate.message.contains("2026-12-05"), "{}", duplicate.message);
 
     // The same number belongs to a different supplier's series.
     let other = app.call(
@@ -1070,7 +1105,7 @@ fn sales_reference_duplicate_flow() {
     let first_input = json!({
         "requestId": "sales-reference-0001",
         "type": "SALES",
-        "date": "2026-04-10",
+        "date": "2026-12-05",
         "partyId": customer_a,
         "placeOfSupplyStateCode": "27",
         "referenceNo": "  SO/2026-27/101  ",
@@ -1114,7 +1149,7 @@ fn sales_reference_duplicate_flow() {
         "duplicate: {duplicate:?}"
     );
     assert!(duplicate.message.contains(&first_number), "{}", duplicate.message);
-    assert!(duplicate.message.contains("2026-04-10"), "{}", duplicate.message);
+    assert!(duplicate.message.contains("2026-12-05"), "{}", duplicate.message);
 
     // The same reference belongs to a different customer.
     let other = app.call(
@@ -1171,7 +1206,7 @@ fn sales_reference_duplicate_flow() {
         json!({
             "requestId": "sales-reference-0006",
             "type": "SALES",
-            "date": "2026-04-10",
+            "date": "2026-12-05",
             "partyId": customer_a,
             "placeOfSupplyStateCode": "27",
             "referenceNo": "SO/2026-27/101",
