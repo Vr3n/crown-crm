@@ -122,6 +122,15 @@ pub fn financial_year_label(date_iso: &str, start_month: i64) -> String {
     format!("{start_year}-{:02}", (start_year + 1).rem_euclid(100))
 }
 
+/// The first day of the financial year a date belongs to, as `YYYY-MM-01`.
+pub fn financial_year_start(date_iso: &str, start_month: i64) -> String {
+    let mut parts = date_iso.split('-');
+    let year: i64 = parts.next().and_then(|p| p.parse().ok()).unwrap_or(1970);
+    let month: i64 = parts.next().and_then(|p| p.parse().ok()).unwrap_or(1);
+    let start_year = if month >= start_month { year } else { year - 1 };
+    format!("{start_year}-{start_month:02}-01")
+}
+
 /// The comparison form of a supplier bill number: case, spaces and the
 /// separators `/`, `-` and `.` do not distinguish two bills. Printing always
 /// uses the number exactly as typed; this form only feeds duplicate detection.
@@ -488,7 +497,8 @@ pub fn dispatch(ctx: &mut Ctx<'_>, channel: &str, args: &[Value]) -> Option<AppR
 #[cfg(test)]
 mod tests {
     use super::{
-        financial_year_label, normalize_supplier_bill_number, validate_supplier_bill_number,
+        financial_year_label, financial_year_start, normalize_supplier_bill_number,
+        validate_supplier_bill_number,
     };
 
     #[test]
@@ -519,5 +529,13 @@ mod tests {
         assert_eq!(financial_year_label("2027-03-31", 4), "2026-27");
         assert_eq!(financial_year_label("2026-01-15", 1), "2026-27");
         assert_eq!(financial_year_label("2025-12-31", 1), "2025-26");
+    }
+
+    #[test]
+    fn derives_the_first_day_of_the_financial_year() {
+        assert_eq!(financial_year_start("2026-04-01", 4), "2026-04-01");
+        assert_eq!(financial_year_start("2027-03-31", 4), "2026-04-01");
+        assert_eq!(financial_year_start("2026-01-15", 1), "2026-01-01");
+        assert_eq!(financial_year_start("2025-12-31", 1), "2025-01-01");
     }
 }

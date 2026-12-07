@@ -358,6 +358,17 @@ try {
     (await evaluate('document.activeElement?.id')) === 'companyName'
   )
 
+  const invalidBorder = await evaluate(`(() => {
+    const live = document.getElementById('ownerEmail')
+    const plain = live.cloneNode(false)
+    plain.removeAttribute('id')
+    plain.removeAttribute('data-valid')
+    plain.removeAttribute('aria-invalid')
+    document.body.appendChild(plain)
+    const untouched = getComputedStyle(plain).borderTopColor
+    plain.remove()
+    return { live: getComputedStyle(live).borderTopColor, untouched }
+  })()`)
   check(
     'a valid value is typed into the business name',
     (await setField('companyName', COMPANY)) === 'set'
@@ -366,34 +377,31 @@ try {
     'the corrected field turns green',
     await waitFor("document.getElementById('companyName')?.dataset.valid === 'true'")
   )
-  const borders = await evaluate(`(() => {
-    const read = (id) => {
-      const live = document.getElementById(id)
-      const plain = live.cloneNode(false)
-      plain.removeAttribute('id')
-      plain.removeAttribute('data-valid')
-      plain.removeAttribute('aria-invalid')
-      document.body.appendChild(plain)
-      const untouched = getComputedStyle(plain).borderTopColor
-      plain.remove()
-      return { live: getComputedStyle(live).borderTopColor, untouched }
-    }
-    return { valid: read('companyName'), invalid: read('ownerEmail') }
+  const validBorder = await evaluate(`(() => {
+    const live = document.getElementById('companyName')
+    const plain = live.cloneNode(false)
+    plain.removeAttribute('id')
+    plain.removeAttribute('data-valid')
+    plain.removeAttribute('aria-invalid')
+    document.body.appendChild(plain)
+    const untouched = getComputedStyle(plain).borderTopColor
+    plain.remove()
+    return { live: getComputedStyle(live).borderTopColor, untouched }
   })()`)
   check(
     'the valid input is bordered differently from an untouched one',
-    borders.valid.live !== borders.valid.untouched,
-    JSON.stringify(borders.valid)
+    validBorder.live !== validBorder.untouched,
+    JSON.stringify(validBorder)
   )
   check(
     'the invalid input is bordered differently from an untouched one',
-    borders.invalid.live !== borders.invalid.untouched,
-    JSON.stringify(borders.invalid)
+    invalidBorder.live !== invalidBorder.untouched,
+    JSON.stringify(invalidBorder)
   )
   check(
     'valid and invalid borders differ from each other',
-    borders.valid.live !== borders.invalid.live,
-    JSON.stringify(borders)
+    validBorder.live !== invalidBorder.live,
+    JSON.stringify({ valid: validBorder, invalid: invalidBorder })
   )
   check(
     'the corrected field clears its error',
@@ -709,6 +717,26 @@ try {
   check('the voucher detail shows the taxed total', text.includes('590.00'), 'expected 2 x 250.00 + 18%')
   check('a locked bill offers a reference bill', text.includes('Create reference bill'))
   check('a locked bill offers the optional credit note', text.includes('Credit note (optional)'))
+
+  const previousYear = await evaluate(`window.api.parties.list({ query: ${JSON.stringify(PARTY)} }).then((rows) =>
+    window.api.vouchers.post({
+      requestId: 'ui-previous-fy-0001',
+      type: 'SALES',
+      date: '2025-03-31',
+      partyId: rows[0].id,
+      lines: [{
+        itemId: ${item},
+        description: ${JSON.stringify(ITEM)},
+        hsn: '8471',
+        uom: 'nos',
+        qtyE4: 10000,
+        rateMinor: 25000,
+        discountBps: 0,
+        gstRateBps: 1800
+      }]
+    }).then(() => 'posted').catch((error) => error.code)
+  )`)
+  check('a previous-year bill is refused by code', previousYear === 'PREVIOUS_FY_BLOCKED', String(previousYear))
 
   text = await goto('/parties', [PARTY])
   check('the party list shows the new party', text.includes(PARTY))

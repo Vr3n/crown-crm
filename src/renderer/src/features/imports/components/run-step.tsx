@@ -149,8 +149,8 @@ export function RunStep({
           </p>
           {plan.outOfFyBills.length > 0 ? (
             <p className="mt-1 text-[0.8125rem] text-muted-foreground">
-              Bills dated outside the file year: {movedOutsideFy} moved into{' '}
-              {movedOutsideFy === 1 ? 'its' : 'their'} own year, {discardedOutsideFy} discarded.
+              Bills dated outside the file year: {movedOutsideFy} moved into the current books,{' '}
+              {discardedOutsideFy} discarded.
             </p>
           ) : null}
         </div>

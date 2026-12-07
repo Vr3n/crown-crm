@@ -148,6 +148,12 @@ function displayDate(iso: string | null | undefined): string {
   return date.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
 }
 
+function fyStartFor(today: string, startMonth: number): string {
+  const date = new Date(`${today}T00:00:00`)
+  const year = date.getMonth() + 1 >= startMonth ? date.getFullYear() : date.getFullYear() - 1
+  return `${year}-${String(startMonth).padStart(2, '0')}-01`
+}
+
 function blankLine(): EntryLine {
   return {
     key: crypto.randomUUID(),
@@ -326,6 +332,8 @@ export function VoucherEntryPage({ type }: { type: LineType }): React.JSX.Elemen
   const party = parties.find((row) => row.id === partyId) ?? null
   const meta = META[type]
   const effectivePlace = placeOfSupply || party?.stateCode || company?.stateCode || '27'
+  const currentFyStart = fyStartFor(todayIso(), company?.fyStartMonth ?? 4)
+  const beforeFy = date < currentFyStart
   const intraState = effectivePlace === (company?.stateCode ?? '27')
   const previews = lines.map((line) =>
     previewLine(
@@ -339,9 +347,11 @@ export function VoucherEntryPage({ type }: { type: LineType }): React.JSX.Elemen
   const badQty = usable.some((line) => toQtyE4(line.qty) <= 0)
   const supplierBillMissingValue = isPurchase && supplierBillMissing
   const missingSupplierBill = isPurchase && !supplierBillMissingValue && !supplierBillNo.trim()
-  const reason = !party
-    ? `Select a ${role === 'CUSTOMER' ? 'customer' : 'supplier'} to post.`
-    : missingSupplierBill
+  const reason = beforeFy
+    ? `Bills dated before ${displayDate(currentFyStart)} belong to a previous financial year.`
+    : !party
+      ? `Select a ${role === 'CUSTOMER' ? 'customer' : 'supplier'} to post.`
+      : missingSupplierBill
       ? 'Enter the supplier bill number, or tick "No supplier bill".'
       : usable.length === 0
         ? 'Add at least one line with a description.'
@@ -663,6 +673,7 @@ export function VoucherEntryPage({ type }: { type: LineType }): React.JSX.Elemen
               <input
                 type="date"
                 value={date}
+                min={currentFyStart}
                 onChange={(e) => changeDate(e.target.value)}
                 aria-label="Voucher date"
                 className={INPUT}

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { VoucherEntryPage } from '@/features/vouchers/pages/VoucherEntryPage'
@@ -157,5 +157,27 @@ describe('Voucher edit and reference prefill', () => {
       await screen.findByText('Against INV/0001. This is a new sales invoice.')
     ).toBeInTheDocument()
     expect(await screen.findByDisplayValue('Widget')).toBeInTheDocument()
+  })
+
+  it('blocks a date in the previous financial year and sets the minimum', async () => {
+    renderEntry('/sales/new')
+
+    const today = new Date()
+    const fyStart =
+      today.getMonth() + 1 >= 4
+        ? `${today.getFullYear()}-04-01`
+        : `${today.getFullYear() - 1}-04-01`
+    const previous = new Date(`${fyStart}T00:00:00`)
+    previous.setDate(previous.getDate() - 1)
+    const previousIso = previous.toISOString().slice(0, 10)
+
+    const input = await screen.findByLabelText('Voucher date')
+    expect(input).toHaveAttribute('min', fyStart)
+
+    fireEvent.change(input, { target: { value: previousIso } })
+    expect(
+      await screen.findByText(/belong to a previous financial year/)
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Post invoice' })).toBeDisabled()
   })
 })

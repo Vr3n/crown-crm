@@ -833,7 +833,19 @@ export function buildPlan(input: BuildPlanInput): ImportPlan {
     }
     const resolution = outOfFyChoices[bill.key] ?? null
     outOfFyBills.push({ key: bill.key, bill, resolution })
-    if (resolution !== 'discard') includedBills.push(bill)
+    if (resolution === 'shift') {
+      // A moved bill is posted in the current books, not in its old year.
+      // The previous financial year is closed for manual entry.
+      const movedDate = todayIso()
+      includedBills.push({
+        ...bill,
+        date: movedDate,
+        dueDate: null,
+        financialYear: financialYearOfDate(movedDate)
+      })
+    } else if (resolution !== 'discard') {
+      includedBills.push(bill)
+    }
   }
 
   const unmatchedItemLines = includedBills.reduce(

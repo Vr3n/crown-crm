@@ -360,15 +360,18 @@ describe('bills outside the file financial year', () => {
     expect(plan.canImport).toBe(true)
   })
 
-  it('keeps a moved bill with its own date and year and allows the import', () => {
+  it('moves a bill into the current books and allows the import', () => {
     const plan = planWithChoice('shift')
     expect(plan.canImport).toBe(true)
     expect(plan.outOfFyBills[0].resolution).toBe('shift')
     expect(plan.stats.outOfFyResolved).toBe(1)
     expect(plan.stats.bills).toBe(3)
     const bill = plan.bills.find((row) => row.billNo === 'SH-2')
-    expect(bill?.date).toBe('2025-04-02')
-    expect(bill?.financialYear).toBe('2025-26')
+    const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60_000)
+      .toISOString()
+      .slice(0, 10)
+    expect(bill?.date).toBe(today)
+    expect(bill?.financialYear).toBe(financialYearOfDate(today))
   })
 
   it('discards a bill from the plan, its lines and its total', () => {

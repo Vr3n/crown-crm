@@ -654,6 +654,9 @@ fn update_voucher(ctx: &mut Ctx<'_>, input: &Value) -> AppResult<Value> {
 
     ctx.with_tx(|ctx| {
         let conn = ctx.db();
+        let company = crate::identity::repo::find_company(conn, company_id)?
+            .ok_or_else(|| AppError::not_found("Company not found"))?;
+        assert_current_fy(&company, &parsed.date)?;
         let existing: Option<(String, String, String, String, String, Option<String>, String, Option<String>, String, Option<i64>, String)> =
             conn.query_row(
                 "SELECT v.voucher_type, v.number, v.series, v.fy, v.number_source,
@@ -756,8 +759,6 @@ fn update_voucher(ctx: &mut Ctx<'_>, input: &Value) -> AppResult<Value> {
                 let party_id = parsed
                     .party_id
                     .ok_or_else(|| AppError::new(codes::PARTY_NOT_ALLOWED, "Select a customer"))?;
-                let company = crate::identity::repo::find_company(conn, company_id)?
-                    .ok_or_else(|| AppError::not_found("Company not found"))?;
                 let fy = numbering::financial_year_label(&parsed.date, company.fy_start_month);
                 if let Some((existing_number, existing_date)) =
                     repo::find_duplicate_sales_reference(
@@ -802,6 +803,31 @@ fn update_voucher(ctx: &mut Ctx<'_>, input: &Value) -> AppResult<Value> {
     })
 }
 
+fn assert_current_fy(
+    company: &crate::identity::repo::Company,
+    date: &str,
+) -> AppResult<()> {
+    let start = numbering::financial_year_start(&crate::state::today_iso(), company.fy_start_month);
+    if date < start.as_str() {
+        return Err(AppError::new(
+            codes::PREVIOUS_FY_BLOCKED,
+            format!(
+                "Bills dated before {start} belong to a previous financial year. Enter the bill in the current year or use the importer to move it."
+            ),
+        ));
+    }
+    if date < company.books_begin_date.as_str() {
+        return Err(AppError::new(
+            codes::PREVIOUS_FY_BLOCKED,
+            format!(
+                "Bills dated before the books begin date ({}) cannot be entered.",
+                company.books_begin_date
+            ),
+        ));
+    }
+    Ok(())
+}
+
 fn post_in_tx(
     ctx: &mut Ctx<'_>,
     company_id: i64,
@@ -843,6 +869,9 @@ fn post_in_tx(
 
     let company = crate::identity::repo::find_company(conn, company_id)?
         .ok_or_else(|| AppError::not_found("Company not found"))?;
+    if input.voucher_type != "OPENING" {
+        assert_current_fy(&company, &input.date)?;
+    }
 
     let keys = repo::system_keys(conn, company_id)?;
     for key in REQUIRED_ACCOUNTS {

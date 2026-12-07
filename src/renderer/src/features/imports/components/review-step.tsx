@@ -70,8 +70,8 @@ export function ReviewStep({
             </span>
           </div>
           <p className="border-b border-warning/30 px-4 py-2 text-[0.8125rem] leading-snug text-muted-foreground">
-            This file is for {fileFy}. Move posts the bill in the financial year of its date.
-            Discard leaves it out of this import.
+            This file is for {fileFy}. Move posts the bill with today&apos;s date in the current
+            books. Discard leaves it out of this import.
           </p>
           <ul className="divide-y divide-border">
             {plan.outOfFyBills.map(({ key, bill, resolution }) => (
@@ -99,7 +99,7 @@ export function ReviewStep({
                         : 'border-border bg-background text-muted-foreground hover:bg-muted'
                     )}
                   >
-                    Move to {bill.financialYear}
+                    Move to current books
                   </button>
                   <button
                     type="button"
