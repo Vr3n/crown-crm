@@ -68,6 +68,8 @@ export interface ItemRow {
   gstRateBps: number
   cessRateBps: number
   isService: boolean
+  /** Goods only: whether bills for this item move stock. */
+  tracksInventory: boolean
   salePriceMinor: number
   purchasePriceMinor: number
   /** The sale price is what the customer pays; tax is contained inside it. */
@@ -98,6 +100,7 @@ export const createItemInputSchema = z.object({
   gstRateBps: z.number().int().min(0).max(5000).default(0),
   cessRateBps: z.number().int().min(0).max(5000).default(0),
   isService: z.boolean().default(false),
+  tracksInventory: z.boolean().default(true),
   salePriceMinor: z.number().int().min(0).default(0),
   purchasePriceMinor: z.number().int().min(0).default(0),
   salePriceIncludesTax: z.boolean().default(true),

@@ -48,6 +48,10 @@ export function StockPage(): React.JSX.Element {
     queryKey: ['items', 'stock-page'],
     queryFn: () => window.api.items.list(undefined, true)
   })
+  const company = useQuery({
+    queryKey: ['company'],
+    queryFn: () => window.api.identity.company()
+  })
   const flow = useQuery({
     queryKey: ['report', 'stock-flow', from, today],
     queryFn: () => window.api.reports.stockFlow(from, today)
@@ -90,6 +94,20 @@ export function StockPage(): React.JSX.Element {
         title="Stock Summary"
         description="Quantity and value on hand, from every posted purchase, sale and return."
       />
+
+      {company.data?.inventoryMode === 'NONE' ? (
+        <div className="flex items-start gap-2 border border-amber-300 bg-amber-50 px-3 py-2 text-[0.8125rem] leading-relaxed text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+          <p>
+            Stock is not maintained in these books
+            {company.data.inventoryModeChangedAt
+              ? ` from ${company.data.inventoryModeChangedAt.slice(0, 10)}`
+              : ''}
+            . New bills record quantity and GST but move no stock. Movements posted before the
+            change are still shown.
+          </p>
+        </div>
+      ) : null}
 
       <section className="grid grid-cols-2 gap-px border border-border bg-border xl:grid-cols-6">
         <KpiCard

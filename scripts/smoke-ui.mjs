@@ -780,8 +780,19 @@ try {
   check('the print view shows the company', text.includes(COMPANY))
 
   await goto('/settings/company', [])
+  await waitFor("document.body.innerText.includes('Stop tracking stock')", 10_000)
   text = await bodyText()
   check('company settings render the profile', text.includes(COMPANY))
+  check('company settings show the stock policy', text.includes('Stock tracked'))
+  check('company settings offer the audited mode change', text.includes('Stop tracking stock'))
+
+  check(
+    'the stock policy dialog opens',
+    (await clickButton('Stop tracking stock')) === 'clicked'
+  )
+  text = await waitForText(['What happens to the balance', 'Freeze it'])
+  check('the opt-out treatments are offered', text.includes('Move it to cost of goods sold'))
+  check('the policy dialog closes without changing anything', (await clickButton('Cancel')) === 'clicked')
 
   // -------------------------------------------------------------------
   // A purchase bill is numbered by its supplier

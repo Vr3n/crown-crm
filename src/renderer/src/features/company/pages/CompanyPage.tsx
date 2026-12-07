@@ -19,6 +19,7 @@ import {
   type CompanyReadiness
 } from '@/lib/company-readiness'
 import { FIELD_HELP } from '@/lib/form-help'
+import { formatMinor } from '@/lib/money'
 import { mobileDigitsLeft, toMobileDigits } from '@/lib/validation'
 import {
   Select,
@@ -29,6 +30,7 @@ import {
 } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { CompanyLogoAvatar } from '../components/company-logo-avatar'
+import { InventoryModeDialog } from '../components/inventory-mode-dialog'
 import { errorMessage } from '../../../../../shared/contracts/errors'
 import type { CompanyProfile, UpdateCompanyInput } from '../../../../../shared/contracts/identity'
 
@@ -219,6 +221,86 @@ function CompanySummary({ profile }: { profile: CompanyProfile }): React.JSX.Ele
         </div>
       </div>
     </section>
+  )
+}
+
+function InventoryPolicy(): React.JSX.Element {
+  const [open, setOpen] = useState(false)
+  const status = useQuery({
+    queryKey: ['inventory', 'status'],
+    queryFn: () => window.api.inventory.status()
+  })
+  const items = useQuery({
+    queryKey: ['items', 'inventory-policy'],
+    queryFn: () => window.api.items.list(undefined, false)
+  })
+
+  const stopped = status.data?.mode === 'NONE'
+
+  return (
+    <Section
+      title="Inventory"
+      hint={status.data ? (stopped ? 'Bills only' : 'Stock tracked') : 'Loading'}
+    >
+      {status.isPending ? (
+        <p className="text-[0.875rem] text-muted-foreground">Loading the stock policy...</p>
+      ) : status.data ? (
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="max-w-[60ch]">
+            <p className="text-[0.875rem] leading-relaxed text-muted-foreground">
+              {stopped
+                ? 'Bills carry items, quantity and GST, but no stock movements or cost of goods sold. Purchases post to the Purchases account.'
+                : 'Purchases add to inventory and sales record cost of goods sold. You can stop tracking stock later; past movements stay in the books.'}
+            </p>
+            <dl className="mt-3 flex flex-wrap gap-x-8 gap-y-2 text-[0.8125rem]">
+              <div>
+                <dt className={LABEL}>Inventory balance</dt>
+                <dd className="mt-0.5 font-mono tabular-nums">
+                  {formatMinor(status.data.stockValueMinor, 'INR')}
+                </dd>
+              </div>
+              {status.data.changedAt ? (
+                <div>
+                  <dt className={LABEL}>Last changed</dt>
+                  <dd className="mt-0.5 font-mono">{status.data.changedAt.slice(0, 10)}</dd>
+                </div>
+              ) : null}
+              {status.data.lastTransition ? (
+                <div>
+                  <dt className={LABEL}>Last treatment</dt>
+                  <dd className="mt-0.5">
+                    {status.data.lastTransition.stockTreatment === 'FREEZE'
+                      ? 'Balance frozen'
+                      : status.data.lastTransition.stockTreatment === 'RECLASSIFY'
+                        ? 'Moved to COGS'
+                        : 'Opening stock posted'}
+                  </dd>
+                </div>
+              ) : null}
+            </dl>
+          </div>
+          <Button
+            variant={stopped ? 'default' : 'outline'}
+            size="sm"
+            onClick={() => setOpen(true)}
+          >
+            {stopped ? 'Start tracking stock' : 'Stop tracking stock'}
+          </Button>
+        </div>
+      ) : (
+        <p className="text-[0.875rem] text-destructive">
+          {errorMessage(status.error, 'Could not load the stock policy')}
+        </p>
+      )}
+      {status.data ? (
+        <InventoryModeDialog
+          open={open}
+          onOpenChange={setOpen}
+          status={status.data}
+          items={items.data ?? []}
+        />
+      ) : null}
+    </Section>
   )
 }
 
@@ -697,6 +779,7 @@ export function CompanyPage(): React.JSX.Element {
         <>
           <SetupReadiness readiness={companyReadiness(profile.data)} />
           <CompanySummary profile={profile.data} />
+          <InventoryPolicy />
           <Section
             title="Voucher numbering"
             hint={profile.data.numberingSetupAt ? 'Configured' : 'Not set up yet'}

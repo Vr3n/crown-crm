@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use crate::error::{AppError, AppResult};
 use crate::state::Ctx;
-use crate::{access, backup, dashboard, export, filing, identity, license, masters, numbering, reports, search, summaries, vouchers};
+use crate::{access, backup, dashboard, export, filing, identity, inventory, license, masters, numbering, reports, search, summaries, vouchers};
 
 pub fn dispatch(ctx: &mut Ctx<'_>, channel: &str, args: &[Value]) -> AppResult<Value> {
     if let Some(result) = identity::dispatch(ctx, channel, args) {
@@ -28,6 +28,9 @@ pub fn dispatch(ctx: &mut Ctx<'_>, channel: &str, args: &[Value]) -> AppResult<V
         return result;
     }
     if let Some(result) = filing::dispatch(ctx, channel, args) {
+        return result;
+    }
+    if let Some(result) = inventory::dispatch(ctx, channel, args) {
         return result;
     }
     if let Some(result) = reports::dispatch(ctx, channel, args) {

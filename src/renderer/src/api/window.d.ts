@@ -10,6 +10,10 @@ import type {
   UpdateCompanyInput
 } from '../../../shared/contracts/identity'
 import type { DashboardSummary } from '../../../shared/contracts/dashboard'
+import type {
+  InventoryStatus,
+  InventoryTransitionInput
+} from '../../../shared/contracts/inventory'
 import type { NumberingRow, UpdateNumberingInput } from '../../../shared/contracts/numbering'
 import type { ItemSummary, PartySummary, VoucherSummary } from '../../../shared/contracts/summaries'
 import type { VoucherType } from '../../../shared/contracts/vouchers'
@@ -100,6 +104,10 @@ declare global {
         createRole: (input: CreateRoleInput) => Promise<RoleOutput>
         updateRole: (input: UpdateRoleInput) => Promise<RoleOutput>
         deleteRole: (id: number) => Promise<boolean>
+      }
+      inventory: {
+        status: () => Promise<InventoryStatus>
+        transition: (input: InventoryTransitionInput) => Promise<InventoryStatus>
       }
       parties: {
         list: (input: PartyListInput) => Promise<PartyRow[]>

@@ -93,17 +93,20 @@ pub fn party_accounts(conn: &Connection, company_id: i64, party_id: i64) -> AppR
 #[derive(Debug, Clone)]
 pub struct ItemRecord {
     pub id: i64,
+    pub name: String,
     pub hsn_sac: Option<String>,
     pub uom: Option<String>,
     pub cess_rate_bps: i64,
     pub is_service: bool,
+    pub tracks_inventory: bool,
     pub purchase_price_minor: i64,
 }
 
 pub fn find_item(conn: &Connection, company_id: i64, id: i64) -> AppResult<Option<ItemRecord>> {
     Ok(conn
         .query_row(
-            "SELECT i.id, i.hsn_sac, u.name, i.cess_rate_bps, i.is_service, i.purchase_price_minor
+            "SELECT i.id, i.name, i.hsn_sac, u.name, i.cess_rate_bps, i.is_service,
+                    i.purchase_price_minor, i.tracks_inventory
              FROM items i
              LEFT JOIN units u ON u.id = i.uom_id
              WHERE i.company_id = ?1 AND i.id = ?2",
@@ -111,11 +114,13 @@ pub fn find_item(conn: &Connection, company_id: i64, id: i64) -> AppResult<Optio
             |row| {
                 Ok(ItemRecord {
                     id: row.get(0)?,
-                    hsn_sac: row.get(1)?,
-                    uom: row.get(2)?,
-                    cess_rate_bps: row.get(3)?,
-                    is_service: row.get::<_, i64>(4)? != 0,
-                    purchase_price_minor: row.get(5)?,
+                    name: row.get(1)?,
+                    hsn_sac: row.get(2)?,
+                    uom: row.get(3)?,
+                    cess_rate_bps: row.get(4)?,
+                    is_service: row.get::<_, i64>(5)? != 0,
+                    purchase_price_minor: row.get(6)?,
+                    tracks_inventory: row.get::<_, i64>(7)? != 0,
                 })
             },
         )
@@ -230,6 +235,8 @@ pub struct NewVoucher {
     pub filing_period_id: Option<i64>,
     pub reference_voucher_id: Option<i64>,
     pub reference_kind: Option<String>,
+    /// Stock policy snapshot. A bill keeps the mode it was posted under.
+    pub inventory_mode: String,
     pub idempotency_key: Option<String>,
     pub created_by: Option<i64>,
 }
@@ -253,6 +260,8 @@ pub struct NewLine {
     pub unit_cost_minor: Option<i64>,
     pub godown_id: Option<i64>,
     pub sort_order: i64,
+    /// Snapshot of the line's stock effect at posting time.
+    pub tracks_inventory: bool,
 }
 
 pub struct NewAllocation {
@@ -279,11 +288,11 @@ pub fn insert(
            place_of_supply_state_code, narration, reference_no, status, taxable_minor, cgst_minor,
            sgst_minor, igst_minor, cess_minor, discount_minor, round_off_minor, total_minor,
            total_qty_e4, payment_method_id, instrument_no, bank_account_id, reversal_of_voucher_id,
-           filing_period_id, reference_voucher_id, reference_kind,
+           filing_period_id, reference_voucher_id, reference_kind, inventory_mode,
            idempotency_key, created_by, posted_at, posted_by
          ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 'POSTED', ?14, ?15,
            ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32,
-           ?33)",
+           ?33, ?34)",
         params![
             header.company_id,
             header.voucher_type,
@@ -314,6 +323,7 @@ pub fn insert(
             header.filing_period_id,
             header.reference_voucher_id,
             header.reference_kind,
+            header.inventory_mode,
             header.idempotency_key,
             header.created_by,
             now_sqlite(),
@@ -352,9 +362,9 @@ fn insert_children(
                company_id, voucher_id, item_id, description_snapshot, hsn_snapshot, uom_snapshot,
                qty_e4, entered_rate_minor, rate_includes_tax, discount_bps, gst_rate_bps,
                taxable_value_minor, cgst_minor, sgst_minor, igst_minor, cess_minor,
-               line_total_minor, unit_cost_minor, godown_id, sort_order
+               line_total_minor, unit_cost_minor, godown_id, sort_order, tracks_inventory
              ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-               ?17, ?18, ?19, ?20)",
+               ?17, ?18, ?19, ?20, ?21)",
         )?;
         for line in lines {
             stmt.execute(params![
@@ -378,6 +388,7 @@ fn insert_children(
                 line.unit_cost_minor,
                 line.godown_id,
                 line.sort_order,
+                i64::from(line.tracks_inventory),
             ])?;
         }
     }
@@ -445,6 +456,45 @@ fn insert_children(
     Ok(())
 }
 
+/// The stock policy a voucher was posted under. `None` when the voucher is gone.
+pub fn voucher_inventory_mode(
+    conn: &Connection,
+    company_id: i64,
+    voucher_id: i64,
+) -> AppResult<Option<String>> {
+    let mode = conn
+        .query_row(
+            "SELECT inventory_mode FROM vouchers WHERE company_id = ?1 AND id = ?2",
+            params![company_id, voucher_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(mode)
+}
+
+/// The per-line stock snapshot, in display order. Used by an edit so a later
+/// item-flag change cannot reinterpret the original bill.
+pub fn line_track_flags(
+    conn: &Connection,
+    company_id: i64,
+    voucher_id: i64,
+) -> AppResult<Vec<(Option<i64>, bool)>> {
+    let mut stmt = conn.prepare(
+        "SELECT item_id, tracks_inventory
+         FROM voucher_item_lines
+         WHERE company_id = ?1 AND voucher_id = ?2
+         ORDER BY sort_order, id",
+    )?;
+    let rows = stmt.query_map(params![company_id, voucher_id], |row| {
+        Ok((row.get::<_, Option<i64>>(0)?, row.get::<_, i64>(1)? != 0))
+    })?;
+    let mut flags = Vec::new();
+    for row in rows {
+        flags.push(row?);
+    }
+    Ok(flags)
+}
+
 /// Replaces a posted voucher's lines and derived rows in place. The voucher id,
 /// number, series and FY stay unchanged; the previous state is written to
 /// `voucher_versions` first. The caller owns the transaction and has already
@@ -499,8 +549,9 @@ pub fn replace(
            round_off_minor = ?13, total_minor = ?14, total_qty_e4 = ?15,
            payment_method_id = ?16, instrument_no = ?17, bank_account_id = ?18,
            filing_period_id = ?19, reference_voucher_id = ?20, reference_kind = ?21,
-           number_normalized = ?22, version = version + 1, posted_at = ?23, posted_by = ?24
-         WHERE company_id = ?25 AND id = ?26",
+           inventory_mode = ?22, number_normalized = ?23, version = version + 1,
+           posted_at = ?24, posted_by = ?25
+         WHERE company_id = ?26 AND id = ?27",
         params![
             header.date,
             header.due_date,
@@ -523,6 +574,7 @@ pub fn replace(
             header.filing_period_id,
             header.reference_voucher_id,
             header.reference_kind,
+            header.inventory_mode,
             header.number_normalized,
             now_sqlite(),
             actor_id,

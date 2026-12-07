@@ -1625,6 +1625,602 @@ fn stock_group_hierarchy_and_item_assignment() {
 }
 
 #[test]
+fn inventory_opt_out_reclassifies_the_balance() {
+    let mut app = Harness::new("inventory-opt-out");
+    let today = cb::state::today_iso();
+
+    let session = app.call(
+        "identity:setup",
+        json!({
+            "name": "Opt Out Traders",
+            "ownerFullName": "Owner",
+            "ownerEmail": "owner@opt-out.test",
+            "ownerPassword": "correct-horse",
+            "stateCode": "27",
+            "booksBeginDate": today
+        }),
+    );
+    let company_id = session["companyId"].as_i64().expect("company id");
+
+    let units = app.call("units:list", json!({}));
+    let nos_id = units
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|unit| unit["symbol"] == json!("nos"))
+        .and_then(|unit| unit["id"].as_i64())
+        .expect("Nos unit");
+    let party = app.call(
+        "parties:create",
+        json!({
+            "name": "Opt Out Buyer",
+            "stateCode": "27",
+            "isCustomer": true,
+            "isSupplier": true,
+            "creditDays": 0
+        }),
+    );
+    let party_id = party["id"].as_i64().expect("party id");
+    let item = app.call(
+        "items:create",
+        json!({
+            "name": "Opt Out Item",
+            "hsnSac": "1006",
+            "uomId": nos_id,
+            "gstRateBps": 1800,
+            "isService": false,
+            "salePriceMinor": 20_000,
+            "purchasePriceMinor": 8_000,
+            "salePriceIncludesTax": true,
+            "purchasePriceIncludesTax": false
+        }),
+    );
+    let item_id = item["id"].as_i64().expect("item id");
+
+    app.call(
+        "vouchers:post",
+        json!({
+            "requestId": "opt-out-purchase-0001",
+            "type": "PURCHASE",
+            "date": today,
+            "partyId": party_id,
+            "placeOfSupplyStateCode": "27",
+            "supplierBillMissing": true,
+            "lines": [{
+                "itemId": item_id,
+                "description": "Opt Out Item",
+                "qtyE4": 10_000,
+                "rateMinor": 175_000,
+                "rateIncludesTax": false,
+                "discountBps": 0,
+                "gstRateBps": 1800
+            }]
+        }),
+    );
+
+    let status = app.call(
+        "inventory:transition",
+        json!({
+            "mode": "NONE",
+            "treatment": "RECLASSIFY",
+            "effectiveDate": today,
+            "reason": "Owner wants bills only"
+        }),
+    );
+    assert_eq!(status["mode"], json!("NONE"), "{status}");
+    assert_eq!(
+        status["lastTransition"]["stockValueMinor"],
+        json!(175_000),
+        "{status}"
+    );
+    assert_eq!(
+        status["stockValueMinor"],
+        json!(0),
+        "The reclassification clears the Inventory balance: {status}"
+    );
+    assert_eq!(status["lastTransition"]["stockTreatment"], json!("RECLASSIFY"));
+
+    let (inventory, cogs, stock_rows): (i64, i64, i64) = app
+        .inner
+        .conn
+        .query_row(
+            "SELECT
+               COALESCE((SELECT SUM(l.debit_minor - l.credit_minor) FROM ledger_lines l
+                         JOIN accounts a ON a.id = l.account_id
+                         WHERE l.company_id = ?1 AND a.system_key = 'INVENTORY'), 0),
+               COALESCE((SELECT SUM(l.debit_minor - l.credit_minor) FROM ledger_lines l
+                         JOIN accounts a ON a.id = l.account_id
+                         WHERE l.company_id = ?1 AND a.system_key = 'COGS'), 0),
+               (SELECT COUNT(*) FROM stock_movements WHERE company_id = ?1)",
+            rusqlite::params![company_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .expect("balances");
+    assert_eq!(inventory, 0, "Inventory is cleared");
+    assert_eq!(cogs, 175_000, "The balance moved to COGS");
+    assert_eq!(stock_rows, 1, "History is not deleted");
+}
+
+#[test]
+fn inventory_freeze_then_opt_in_reconciles_instead_of_double_counting() {
+    let mut app = Harness::new("inventory-freeze-in");
+    let today = cb::state::today_iso();
+
+    let session = app.call(
+        "identity:setup",
+        json!({
+            "name": "Freeze Then Count",
+            "ownerFullName": "Owner",
+            "ownerEmail": "owner@freeze-count.test",
+            "ownerPassword": "correct-horse",
+            "stateCode": "27",
+            "booksBeginDate": today
+        }),
+    );
+    let company_id = session["companyId"].as_i64().expect("company id");
+
+    let units = app.call("units:list", json!({}));
+    let nos_id = units
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|unit| unit["symbol"] == json!("nos"))
+        .and_then(|unit| unit["id"].as_i64())
+        .expect("Nos unit");
+    let party = app.call(
+        "parties:create",
+        json!({
+            "name": "Freeze Buyer",
+            "stateCode": "27",
+            "isCustomer": true,
+            "isSupplier": true,
+            "creditDays": 0
+        }),
+    );
+    let party_id = party["id"].as_i64().expect("party id");
+    let item = app.call(
+        "items:create",
+        json!({
+            "name": "Freeze Item",
+            "hsnSac": "1006",
+            "uomId": nos_id,
+            "gstRateBps": 1800,
+            "isService": false,
+            "salePriceMinor": 20_000,
+            "purchasePriceMinor": 8_000,
+            "salePriceIncludesTax": true,
+            "purchasePriceIncludesTax": false
+        }),
+    );
+    let item_id = item["id"].as_i64().expect("item id");
+
+    app.call(
+        "vouchers:post",
+        json!({
+            "requestId": "freeze-purchase-0001",
+            "type": "PURCHASE",
+            "date": today,
+            "partyId": party_id,
+            "placeOfSupplyStateCode": "27",
+            "supplierBillMissing": true,
+            "lines": [{
+                "itemId": item_id,
+                "description": "Freeze Item",
+                "qtyE4": 10_000,
+                "rateMinor": 175_000,
+                "rateIncludesTax": false,
+                "discountBps": 0,
+                "gstRateBps": 1800
+            }]
+        }),
+    );
+
+    app.call(
+        "inventory:transition",
+        json!({ "mode": "NONE", "treatment": "FREEZE", "effectiveDate": today }),
+    );
+    let frozen = app.call("inventory:status", Value::Null);
+    assert_eq!(frozen["stockValueMinor"], json!(175_000));
+
+    // The count is six units at the same cost. The books must end at 1,050,000,
+    // not 175,000 + 1,050,000, and the on-hand quantity must be six, not seven.
+    let status = app.call(
+        "inventory:transition",
+        json!({
+            "mode": "TRACKED",
+            "effectiveDate": today,
+            "openingStock": [{ "itemId": item_id, "qtyE4": 60_000, "rateMinor": 175_000 }]
+        }),
+    );
+    assert_eq!(status["mode"], json!("TRACKED"), "{status}");
+    assert_eq!(status["stockValueMinor"], json!(1_050_000), "{status}");
+
+    let (inventory, opening_diff, stock_qty): (i64, i64, i64) = app
+        .inner
+        .conn
+        .query_row(
+            "SELECT
+               COALESCE((SELECT SUM(l.debit_minor - l.credit_minor) FROM ledger_lines l
+                         JOIN accounts a ON a.id = l.account_id
+                         WHERE l.company_id = ?1 AND a.system_key = 'INVENTORY'), 0),
+               COALESCE((SELECT SUM(l.debit_minor - l.credit_minor) FROM ledger_lines l
+                         JOIN accounts a ON a.id = l.account_id
+                         WHERE l.company_id = ?1 AND a.system_key = 'OPENING_DIFF'), 0),
+               COALESCE((SELECT SUM(qty_in_e4 - qty_out_e4) FROM stock_movements
+                         WHERE company_id = ?1 AND item_id = ?2), 0)",
+            rusqlite::params![company_id, item_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .expect("reconciled balances");
+    assert_eq!(inventory, 1_050_000, "Inventory reflects the count once");
+    assert_eq!(opening_diff, -875_000, "The increase is an opening adjustment");
+    assert_eq!(stock_qty, 60_000, "On hand is the counted six units");
+}
+
+#[test]
+fn inventory_opt_in_posts_opening_stock_and_tracks_again() {
+    let mut app = Harness::new("inventory-opt-in");
+    let today = cb::state::today_iso();
+
+    let session = app.call(
+        "identity:setup",
+        json!({
+            "name": "Opt In Traders",
+            "ownerFullName": "Owner",
+            "ownerEmail": "owner@opt-in.test",
+            "ownerPassword": "correct-horse",
+            "stateCode": "27",
+            "booksBeginDate": today,
+            "inventoryMode": "NONE"
+        }),
+    );
+    let company_id = session["companyId"].as_i64().expect("company id");
+
+    let units = app.call("units:list", json!({}));
+    let nos_id = units
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|unit| unit["symbol"] == json!("nos"))
+        .and_then(|unit| unit["id"].as_i64())
+        .expect("Nos unit");
+    let party = app.call(
+        "parties:create",
+        json!({
+            "name": "Opt In Buyer",
+            "stateCode": "27",
+            "isCustomer": true,
+            "isSupplier": true,
+            "creditDays": 0
+        }),
+    );
+    let party_id = party["id"].as_i64().expect("party id");
+    let item = app.call(
+        "items:create",
+        json!({
+            "name": "Opt In Item",
+            "hsnSac": "1006",
+            "uomId": nos_id,
+            "gstRateBps": 1800,
+            "isService": false,
+            "salePriceMinor": 20_000,
+            "purchasePriceMinor": 8_000,
+            "salePriceIncludesTax": true,
+            "purchasePriceIncludesTax": false
+        }),
+    );
+    let item_id = item["id"].as_i64().expect("item id");
+
+    let status = app.call(
+        "inventory:transition",
+        json!({
+            "mode": "TRACKED",
+            "effectiveDate": today,
+            "openingStock": [{ "itemId": item_id, "qtyE4": 50_000, "rateMinor": 8_000 }]
+        }),
+    );
+    assert_eq!(status["mode"], json!("TRACKED"), "{status}");
+    assert_eq!(status["stockValueMinor"], json!(40_000), "{status}");
+
+    let (inventory, opening_diff, stock_qty): (i64, i64, i64) = app
+        .inner
+        .conn
+        .query_row(
+            "SELECT
+               COALESCE((SELECT SUM(l.debit_minor - l.credit_minor) FROM ledger_lines l
+                         JOIN accounts a ON a.id = l.account_id
+                         WHERE l.company_id = ?1 AND a.system_key = 'INVENTORY'), 0),
+               COALESCE((SELECT SUM(l.debit_minor - l.credit_minor) FROM ledger_lines l
+                         JOIN accounts a ON a.id = l.account_id
+                         WHERE l.company_id = ?1 AND a.system_key = 'OPENING_DIFF'), 0),
+               COALESCE((SELECT SUM(qty_in_e4 - qty_out_e4) FROM stock_movements
+                         WHERE company_id = ?1 AND item_id = ?2), 0)",
+            rusqlite::params![company_id, item_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .expect("opening balances");
+    assert_eq!(inventory, 40_000, "Opening stock debits Inventory");
+    assert_eq!(opening_diff, -40_000, "The other side is opening difference");
+    assert_eq!(stock_qty, 50_000, "Five units are on hand");
+
+    // A sale now moves stock and posts COGS at the counted rate.
+    let sale = app.call(
+        "vouchers:post",
+        json!({
+            "requestId": "opt-in-sale-0001",
+            "type": "SALES",
+            "date": today,
+            "partyId": party_id,
+            "placeOfSupplyStateCode": "27",
+            "lines": [{
+                "itemId": item_id,
+                "description": "Opt In Item",
+                "qtyE4": 10_000,
+                "rateMinor": 20_000,
+                "rateIncludesTax": false,
+                "discountBps": 0,
+                "gstRateBps": 1800
+            }]
+        }),
+    );
+    let sale_id = sale["id"].as_i64().expect("sale id");
+    let (sale_stock, cogs): (i64, i64) = app
+        .inner
+        .conn
+        .query_row(
+            "SELECT
+               (SELECT COUNT(*) FROM stock_movements WHERE voucher_id = ?1 AND qty_out_e4 > 0),
+               COALESCE((SELECT SUM(l.debit_minor) FROM ledger_lines l
+                         JOIN accounts a ON a.id = l.account_id
+                         WHERE l.voucher_id = ?1 AND a.system_key = 'COGS'), 0)",
+            rusqlite::params![sale_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .expect("sale effects");
+    assert_eq!(sale_stock, 1, "The sale takes stock out");
+    assert_eq!(cogs, 8_000, "COGS uses the counted opening rate");
+}
+
+#[test]
+fn an_edited_bill_keeps_its_stock_snapshot_after_a_toggle() {
+    let mut app = Harness::new("inventory-snapshot");
+    let today = cb::state::today_iso();
+
+    app.call(
+        "identity:setup",
+        json!({
+            "name": "Snapshot Traders",
+            "ownerFullName": "Owner",
+            "ownerEmail": "owner@snapshot.test",
+            "ownerPassword": "correct-horse",
+            "stateCode": "27",
+            "booksBeginDate": today
+        }),
+    );
+    let units = app.call("units:list", json!({}));
+    let nos_id = units
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|unit| unit["symbol"] == json!("nos"))
+        .and_then(|unit| unit["id"].as_i64())
+        .expect("Nos unit");
+    let party = app.call(
+        "parties:create",
+        json!({
+            "name": "Snapshot Buyer",
+            "stateCode": "27",
+            "isCustomer": true,
+            "isSupplier": true,
+            "creditDays": 0
+        }),
+    );
+    let party_id = party["id"].as_i64().expect("party id");
+    let item = app.call(
+        "items:create",
+        json!({
+            "name": "Snapshot Item",
+            "hsnSac": "1006",
+            "uomId": nos_id,
+            "gstRateBps": 1800,
+            "isService": false,
+            "salePriceMinor": 20_000,
+            "purchasePriceMinor": 8_000,
+            "salePriceIncludesTax": true,
+            "purchasePriceIncludesTax": false
+        }),
+    );
+    let item_id = item["id"].as_i64().expect("item id");
+
+    let purchase = app.call(
+        "vouchers:post",
+        json!({
+            "requestId": "snapshot-purchase-0001",
+            "type": "PURCHASE",
+            "date": today,
+            "partyId": party_id,
+            "placeOfSupplyStateCode": "27",
+            "supplierBillMissing": true,
+            "lines": [{
+                "itemId": item_id,
+                "description": "Snapshot Item",
+                "qtyE4": 10_000,
+                "rateMinor": 175_000,
+                "rateIncludesTax": false,
+                "discountBps": 0,
+                "gstRateBps": 1800
+            }]
+        }),
+    );
+    let purchase_id = purchase["id"].as_i64().expect("purchase id");
+
+    app.call(
+        "inventory:transition",
+        json!({ "mode": "NONE", "treatment": "FREEZE", "effectiveDate": today }),
+    );
+
+    // Editing the old bill must keep its TRACKED snapshot.
+    app.call(
+        "vouchers:update",
+        json!({
+            "id": purchase_id,
+            "requestId": "snapshot-purchase-edit",
+            "type": "PURCHASE",
+            "date": today,
+            "partyId": party_id,
+            "placeOfSupplyStateCode": "27",
+            "supplierBillMissing": true,
+            "lines": [{
+                "itemId": item_id,
+                "description": "Snapshot Item",
+                "qtyE4": 12_000,
+                "rateMinor": 175_000,
+                "rateIncludesTax": false,
+                "discountBps": 0,
+                "gstRateBps": 1800
+            }]
+        }),
+    );
+    let (old_stock, mode): (i64, String) = app
+        .inner
+        .conn
+        .query_row(
+            "SELECT
+               (SELECT COUNT(*) FROM stock_movements WHERE voucher_id = ?1),
+               (SELECT inventory_mode FROM vouchers WHERE id = ?1)",
+            rusqlite::params![purchase_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .expect("old voucher");
+    assert_eq!(mode, "TRACKED");
+    assert_eq!(old_stock, 1, "The edit keeps the original stock effect");
+
+    // A new bill after the toggle writes no stock.
+    let new_purchase = app.call(
+        "vouchers:post",
+        json!({
+            "requestId": "snapshot-purchase-0002",
+            "type": "PURCHASE",
+            "date": today,
+            "partyId": party_id,
+            "placeOfSupplyStateCode": "27",
+            "supplierBillMissing": true,
+            "lines": [{
+                "itemId": item_id,
+                "description": "Snapshot Item",
+                "qtyE4": 5_000,
+                "rateMinor": 175_000,
+                "rateIncludesTax": false,
+                "discountBps": 0,
+                "gstRateBps": 1800
+            }]
+        }),
+    );
+    let new_id = new_purchase["id"].as_i64().expect("new purchase id");
+    let new_stock: i64 = app
+        .inner
+        .conn
+        .query_row(
+            "SELECT COUNT(*) FROM stock_movements WHERE voucher_id = ?1",
+            rusqlite::params![new_id],
+            |row| row.get(0),
+        )
+        .expect("new voucher");
+    assert_eq!(new_stock, 0, "A NONE bill writes no stock");
+}
+
+#[test]
+fn a_non_stock_item_skips_stock_even_in_tracked_mode() {
+    let mut app = Harness::new("inventory-item-flag");
+    let today = cb::state::today_iso();
+
+    app.call(
+        "identity:setup",
+        json!({
+            "name": "Flag Traders",
+            "ownerFullName": "Owner",
+            "ownerEmail": "owner@flag.test",
+            "ownerPassword": "correct-horse",
+            "stateCode": "27",
+            "booksBeginDate": today
+        }),
+    );
+    let units = app.call("units:list", json!({}));
+    let nos_id = units
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|unit| unit["symbol"] == json!("nos"))
+        .and_then(|unit| unit["id"].as_i64())
+        .expect("Nos unit");
+    let party = app.call(
+        "parties:create",
+        json!({
+            "name": "Flag Buyer",
+            "stateCode": "27",
+            "isCustomer": true,
+            "isSupplier": true,
+            "creditDays": 0
+        }),
+    );
+    let party_id = party["id"].as_i64().expect("party id");
+    let item = app.call(
+        "items:create",
+        json!({
+            "name": "Consumable",
+            "hsnSac": "1006",
+            "uomId": nos_id,
+            "gstRateBps": 1800,
+            "isService": false,
+            "tracksInventory": false,
+            "salePriceMinor": 20_000,
+            "purchasePriceMinor": 8_000,
+            "salePriceIncludesTax": true,
+            "purchasePriceIncludesTax": false
+        }),
+    );
+    let item_id = item["id"].as_i64().expect("item id");
+    assert_eq!(item["tracksInventory"], json!(false));
+
+    let purchase = app.call(
+        "vouchers:post",
+        json!({
+            "requestId": "flag-purchase-0001",
+            "type": "PURCHASE",
+            "date": today,
+            "partyId": party_id,
+            "placeOfSupplyStateCode": "27",
+            "supplierBillMissing": true,
+            "lines": [{
+                "itemId": item_id,
+                "description": "Consumable",
+                "qtyE4": 10_000,
+                "rateMinor": 175_000,
+                "rateIncludesTax": false,
+                "discountBps": 0,
+                "gstRateBps": 1800
+            }]
+        }),
+    );
+    let purchase_id = purchase["id"].as_i64().expect("purchase id");
+    let (stock_rows, purchases): (i64, i64) = app
+        .inner
+        .conn
+        .query_row(
+            "SELECT
+               (SELECT COUNT(*) FROM stock_movements WHERE voucher_id = ?1),
+               COALESCE((SELECT SUM(l.debit_minor) FROM ledger_lines l
+                         JOIN accounts a ON a.id = l.account_id
+                         WHERE l.voucher_id = ?1 AND a.system_key = 'PURCHASES'), 0)",
+            rusqlite::params![purchase_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .expect("non-stock purchase");
+    assert_eq!(stock_rows, 0);
+    assert_eq!(purchases, 175_000);
+}
+
+#[test]
 fn persisted_login_is_restored_after_restart() {
     let root = std::env::temp_dir().join(format!("crown-books-it-remember-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);

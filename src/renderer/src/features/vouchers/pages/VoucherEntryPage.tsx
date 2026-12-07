@@ -942,6 +942,7 @@ export function VoucherEntryPage({ type }: { type: LineType }): React.JSX.Elemen
           }}
           item={null}
           units={units.data ?? []}
+          tracksStock={company?.inventoryMode !== 'NONE'}
           onSaved={(created) => {
             const key = itemDialogKey
             setItemDialogKey(null)

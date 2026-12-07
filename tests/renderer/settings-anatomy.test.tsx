@@ -35,6 +35,7 @@ const PROFILE: CompanyProfile = {
   roundOffMode: 'INVOICE',
   allowNegativeStock: false,
   inventoryMode: 'TRACKED',
+  inventoryModeChangedAt: null,
   status: 'ACTIVE',
   numberingSetupAt: '2026-11-01 10:30:00',
   onboardingCompletedAt: null

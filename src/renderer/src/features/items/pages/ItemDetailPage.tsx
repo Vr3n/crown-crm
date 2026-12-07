@@ -140,6 +140,7 @@ export function ItemDetailPage(): React.JSX.Element {
   }
 
   const margin = itemMargin(i)
+  const tracked = !i.isService && i.tracksInventory !== false
   const reorder = reorderState(i)
   const out = reorder === REORDER_LABELS.Out
   const low = reorder === REORDER_LABELS.Low
@@ -163,7 +164,7 @@ export function ItemDetailPage(): React.JSX.Element {
             i.uom,
             i.gstRateBps > 0 ? `${(i.gstRateBps / 100).toFixed(0)}% GST` : null,
             i.cessRateBps > 0 ? `${(i.cessRateBps / 100).toFixed(0)}% cess` : null,
-            i.isService ? 'Service' : i.stockGroup
+            i.isService ? 'Service' : i.tracksInventory === false ? 'Non-stock' : i.stockGroup
           ]
             .filter(Boolean)
             .join(' · ') || 'No code or group on file'
@@ -189,10 +190,12 @@ export function ItemDetailPage(): React.JSX.Element {
       <section className="grid grid-cols-2 gap-px border border-border bg-border xl:grid-cols-4">
         <KpiCard
           label="On hand"
-          value={i.isService ? 'Service' : qty(onHand)}
+          value={tracked ? qty(onHand) : i.isService ? 'Service' : 'Non-stock'}
           context={
-            i.isService
-              ? 'Not tracked as stock'
+            !tracked
+              ? i.isService
+                ? 'Not tracked as stock'
+                : 'Not counted as stock'
               : out
                 ? 'Out of stock'
                 : low
@@ -210,10 +213,12 @@ export function ItemDetailPage(): React.JSX.Element {
         />
         <KpiCard
           label="Reorder level"
-          value={i.isService ? '—' : qty(i.reorderLevelE4)}
+          value={tracked ? qty(i.reorderLevelE4) : '—'}
           context={
-            i.isService
-              ? 'Tracked per service'
+            !tracked
+              ? i.isService
+                ? 'Tracked per service'
+                : 'Not counted as stock'
               : i.reorderLevelE4 > 0
                 ? 'Low-stock trigger'
                 : 'Not set'
@@ -234,7 +239,7 @@ export function ItemDetailPage(): React.JSX.Element {
         />
       </section>
 
-      {!i.isService ? (
+      {tracked ? (
         <div className="border border-border bg-card p-4">
           <div className="flex items-center justify-between gap-4">
             <div>
@@ -258,7 +263,7 @@ export function ItemDetailPage(): React.JSX.Element {
         </div>
       ) : null}
 
-      {!i.isService && movementRows.length > 0 ? (
+      {tracked && movementRows.length > 0 ? (
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
           <ChartCard title="Monthly movement" subtitle="Quantity in and out this financial year">
             <MonthlyFlowChart
@@ -284,11 +289,15 @@ export function ItemDetailPage(): React.JSX.Element {
         <span className="text-[0.75rem] text-muted-foreground">This financial year</span>
       </div>
 
-      {i.isService ? (
+      {!tracked ? (
         <EmptyState
           icon={Package}
-          title="Services do not hold stock"
-          description="A service is sold without a quantity on hand, so there are no movements to show."
+          title={i.isService ? 'Services do not hold stock' : 'This item does not hold stock'}
+          description={
+            i.isService
+              ? 'A service is sold without a quantity on hand, so there are no movements to show.'
+              : 'Stock tracking is off for this item. Bills still record its quantity, price and GST.'
+          }
         />
       ) : rows.length === 0 ? (
         <EmptyState

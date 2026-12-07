@@ -167,6 +167,7 @@ export interface CompanyProfile {
   roundOffMode: string
   allowNegativeStock: boolean
   inventoryMode: InventoryMode
+  inventoryModeChangedAt: string | null
   status: string
   numberingSetupAt: string | null
   onboardingCompletedAt: string | null

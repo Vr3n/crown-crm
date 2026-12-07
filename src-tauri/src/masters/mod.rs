@@ -451,6 +451,7 @@ fn create_item(ctx: &mut Ctx<'_>, input: &Value) -> AppResult<Value> {
         return Err(AppError::validation("Item name is required"));
     }
 
+    let is_service = opt_bool(input, "isService").unwrap_or(false);
     let new = repo::NewItem {
         name,
         sku: optional_text(input, "sku", "SKU", 60)?,
@@ -459,7 +460,9 @@ fn create_item(ctx: &mut Ctx<'_>, input: &Value) -> AppResult<Value> {
         stock_group_id: optional_positive_int(input, "stockGroupId")?,
         gst_rate_bps: int_or(input, "gstRateBps", 0, 0, 5000)?,
         cess_rate_bps: int_or(input, "cessRateBps", 0, 0, 5000)?,
-        is_service: opt_bool(input, "isService").unwrap_or(false),
+        is_service,
+        // Goods track stock unless the owner turns it off for this item.
+        tracks_inventory: !is_service && opt_bool(input, "tracksInventory").unwrap_or(true),
         sale_price_minor: int_or(input, "salePriceMinor", 0, 0, i64::MAX)?,
         purchase_price_minor: int_or(input, "purchasePriceMinor", 0, 0, i64::MAX)?,
         sale_price_includes_tax: optional_flag(input, "salePriceIncludesTax")?.unwrap_or(true),
@@ -512,6 +515,7 @@ fn update_item(ctx: &mut Ctx<'_>, input: &Value) -> AppResult<Value> {
         gst_rate_bps: optional_int_range(input, "gstRateBps", 0, 5000)?,
         cess_rate_bps: optional_int_range(input, "cessRateBps", 0, 5000)?,
         is_service: opt_bool(input, "isService"),
+        tracks_inventory: opt_bool(input, "tracksInventory"),
         sale_price_minor: optional_int_range(input, "salePriceMinor", 0, i64::MAX)?,
         purchase_price_minor: optional_int_range(input, "purchasePriceMinor", 0, i64::MAX)?,
         sale_price_includes_tax: optional_flag(input, "salePriceIncludesTax")?,

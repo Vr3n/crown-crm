@@ -382,6 +382,7 @@ export function ExcelImportPage({
               gstRateBps: item.gstRateBps,
               cessRateBps: 0,
               isService: false,
+              tracksInventory: true,
               salePriceMinor: target === 'SALES' ? line.rateMinor : 0,
               purchasePriceMinor: target === 'PURCHASE' ? line.rateMinor : 0,
               salePriceIncludesTax: false,

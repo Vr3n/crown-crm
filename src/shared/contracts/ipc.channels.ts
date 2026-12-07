@@ -75,6 +75,10 @@ export const IPC_CHANNELS = {
   FILING_MARK_FILED: 'filing:markFiled',
   FILING_UNMARK_FILED: 'filing:unmarkFiled',
 
+  // Optional inventory
+  INVENTORY_STATUS: 'inventory:status',
+  INVENTORY_TRANSITION: 'inventory:transition',
+
   // Global search
   SEARCH_QUERY: 'search:query',
 

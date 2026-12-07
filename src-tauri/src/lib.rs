@@ -16,6 +16,7 @@ pub mod error;
 pub mod export;
 pub mod filing;
 pub mod identity;
+pub mod inventory;
 pub mod json;
 pub mod license;
 pub mod logging;

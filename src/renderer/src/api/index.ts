@@ -14,6 +14,10 @@ import type {
   UpdateCompanyInput
 } from '../../../shared/contracts/identity'
 import type { DashboardSummary } from '../../../shared/contracts/dashboard'
+import type {
+  InventoryStatus,
+  InventoryTransitionInput
+} from '../../../shared/contracts/inventory'
 import type { NumberingRow, UpdateNumberingInput } from '../../../shared/contracts/numbering'
 import type { ItemSummary, PartySummary, VoucherSummary } from '../../../shared/contracts/summaries'
 import type { VoucherType } from '../../../shared/contracts/vouchers'
@@ -168,6 +172,12 @@ const api = {
     updateRole: (input: UpdateRoleInput): Promise<RoleOutput> =>
       call(IPC_CHANNELS.IDENTITY_ROLE_UPDATE, input),
     deleteRole: (id: number): Promise<boolean> => call(IPC_CHANNELS.IDENTITY_ROLE_DELETE, { id })
+  },
+
+  inventory: {
+    status: (): Promise<InventoryStatus> => call(IPC_CHANNELS.INVENTORY_STATUS),
+    transition: (input: InventoryTransitionInput): Promise<InventoryStatus> =>
+      call(IPC_CHANNELS.INVENTORY_TRANSITION, input)
   },
 
   parties: {

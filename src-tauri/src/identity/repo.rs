@@ -28,6 +28,7 @@ pub struct Company {
     pub round_off_mode: String,
     pub allow_negative_stock: bool,
     pub inventory_mode: String,
+    pub inventory_mode_changed_at: Option<String>,
     pub status: String,
     pub numbering_setup_at: Option<String>,
     pub onboarding_completed_at: Option<String>,
@@ -57,6 +58,7 @@ impl Company {
             "roundOffMode": self.round_off_mode,
             "allowNegativeStock": self.allow_negative_stock,
             "inventoryMode": self.inventory_mode,
+            "inventoryModeChangedAt": self.inventory_mode_changed_at,
             "status": self.status,
             "numberingSetupAt": self.numbering_setup_at,
             "onboardingCompletedAt": self.onboarding_completed_at
@@ -67,7 +69,7 @@ impl Company {
 const COMPANY_COLUMNS: &str = "id, slug, name, legal_name, gstin, pan, state_code, address, city, pincode,
     phone, email, currency, fy_start_month, books_begin_date, logo, invoice_terms,
     costing_method, round_off_mode, allow_negative_stock, status, numbering_setup_at,
-    onboarding_completed_at, inventory_mode";
+    onboarding_completed_at, inventory_mode, inventory_mode_changed_at";
 
 pub fn map_company(row: &rusqlite::Row<'_>) -> rusqlite::Result<Company> {
     Ok(Company {
@@ -95,6 +97,7 @@ pub fn map_company(row: &rusqlite::Row<'_>) -> rusqlite::Result<Company> {
         numbering_setup_at: row.get(21)?,
         onboarding_completed_at: row.get(22)?,
         inventory_mode: row.get(23)?,
+        inventory_mode_changed_at: row.get(24)?,
     })
 }
 

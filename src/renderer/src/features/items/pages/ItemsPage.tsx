@@ -112,11 +112,12 @@ interface ItemForm {
   openingRate: string
   reorderLevel: string
   isService: boolean
+  tracksInventory: boolean
 }
 
 type ItemTextKey = Exclude<
   keyof ItemForm,
-  'isService' | 'uomId' | 'stockGroupId' | 'salePriceIncludesTax'
+  'isService' | 'tracksInventory' | 'uomId' | 'stockGroupId' | 'salePriceIncludesTax'
 >
 
 const blankForm = (): ItemForm => ({
@@ -133,7 +134,8 @@ const blankForm = (): ItemForm => ({
   openingQty: '0',
   openingRate: '0',
   reorderLevel: '0',
-  isService: false
+  isService: false,
+  tracksInventory: true
 })
 
 const toForm = (item: ItemRow): ItemForm => ({
@@ -151,7 +153,8 @@ const toForm = (item: ItemRow): ItemForm => ({
   openingRate: minorToMajor(item.openingRateMinor, 'INR'),
   // The list row does not expose the reorder level; blank means keep it.
   reorderLevel: '',
-  isService: item.isService
+  isService: item.isService,
+  tracksInventory: item.tracksInventory ?? !item.isService
 })
 
 /** Rupees typed by the user to integer paise. Blank or invalid counts as zero. */
@@ -247,7 +250,8 @@ const itemFormSchema = z.object({
   openingQty: z.string().refine((value) => toE4(value) >= 0, 'Cannot be negative'),
   openingRate: z.string().refine((value) => toMinor(value) >= 0, 'Cannot be negative'),
   reorderLevel: z.string().refine((value) => toE4(value) >= 0, 'Cannot be negative'),
-  isService: z.boolean()
+  isService: z.boolean(),
+  tracksInventory: z.boolean()
 })
 
 /** Field-level rule reused for live blur/change validation. */
@@ -379,6 +383,11 @@ export function ItemsPage(): React.JSX.Element {
     queryKey: ['items', 'summary'],
     queryFn: () => window.api.summaries.items()
   })
+  const company = useQuery({
+    queryKey: ['company'],
+    queryFn: () => window.api.identity.company()
+  })
+  const tracksStock = company.data?.inventoryMode !== 'NONE'
   const from = windowStart(today, windowDays)
   const flow = useQuery({
     queryKey: ['report', 'stock-flow', from, today],
@@ -398,14 +407,14 @@ export function ItemsPage(): React.JSX.Element {
     LOW: analyses.filter((row) => row.reorder === REORDER_LABELS.Low).length,
     OUT: analyses.filter((row) => row.reorder === REORDER_LABELS.Out).length,
     DEAD: dead.length,
-    SERVICE: analyses.filter((row) => row.item.isService).length
+    SERVICE: analyses.filter((row) => row.item.isService || row.item.tracksInventory === false).length
   }
 
   const rows = analyses
     .filter((row) => {
-      if (filter === 'SERVICE') return row.item.isService
+      if (filter === 'SERVICE') return row.item.isService || row.item.tracksInventory === false
       if (filter === 'ALL') return true
-      if (row.item.isService) return false
+      if (row.item.isService || row.item.tracksInventory === false) return false
       if (filter === 'LOW') return row.reorder === REORDER_LABELS.Low
       if (filter === 'OUT') return row.reorder === REORDER_LABELS.Out
       if (filter === 'DEAD') return deadIds.has(row.item.id)
@@ -525,7 +534,7 @@ export function ItemsPage(): React.JSX.Element {
               ['LOW', 'Low stock'],
               ['OUT', 'Out of stock'],
               ['DEAD', 'Dead stock'],
-              ['SERVICE', 'Services']
+              ['SERVICE', 'Non-stock']
             ] as const
           ).map(([value, label]) => (
             <button
@@ -700,6 +709,10 @@ export function ItemsPage(): React.JSX.Element {
                             <Badge variant="outline" className={TAG}>
                               Service
                             </Badge>
+                          ) : item.tracksInventory === false ? (
+                            <Badge variant="outline" className={TAG}>
+                              Non-stock
+                            </Badge>
                           ) : null}
                           {!item.isActive ? (
                             <span className="text-[0.625rem] uppercase tracking-[0.08em] text-muted-foreground">
@@ -732,20 +745,20 @@ export function ItemsPage(): React.JSX.Element {
                       </td>
                       <td
                         className={`${TD} text-right font-mono text-[0.875rem] tabular-nums ${
-                          item.isService ? 'text-muted-foreground' : ''
+                          item.isService || item.tracksInventory === false ? 'text-muted-foreground' : ''
                         }`}
                       >
-                        {item.isService ? '—' : quantity(item.stockQtyE4)}
+                        {item.isService || item.tracksInventory === false ? '-' : quantity(item.stockQtyE4)}
                       </td>
                       <td className={`${TD} text-right font-mono text-[0.875rem] tabular-nums`}>
-                        {item.isService ? (
+                        {item.isService || item.tracksInventory === false ? (
                           <span className="text-muted-foreground">—</span>
                         ) : analysis.coverDays === null ? (
                           <span className="text-[0.75rem] text-muted-foreground">No movement</span>
                         ) : (
                           coverText(analysis.coverDays)
                         )}
-                        {!item.isService ? (
+                        {!item.isService && item.tracksInventory !== false ? (
                           <div className="text-[0.625rem] font-normal text-muted-foreground">
                             {analysis.lastOutwardDate
                               ? `Last sold ${analysis.lastOutwardDate}`
@@ -816,6 +829,7 @@ export function ItemsPage(): React.JSX.Element {
           onOpenChange={setOpen}
           item={editing}
           units={units.data ?? []}
+          tracksStock={tracksStock}
           onSaved={onSaved}
         />
       ) : null}
@@ -850,12 +864,14 @@ export function ItemDialog({
   onOpenChange,
   item,
   units,
+  tracksStock = true,
   onSaved
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   item: ItemRow | null
   units: { id: number; name: string; symbol: string }[]
+  tracksStock?: boolean
   onSaved: (saved?: ItemRow) => void
 }): React.JSX.Element {
   const queryClient = useQueryClient()
@@ -901,6 +917,7 @@ export function ItemDialog({
         gstRateBps: toBps(value.gstRate),
         cessRateBps: toBps(value.cessRate),
         isService: value.isService,
+        tracksInventory: value.isService ? false : value.tracksInventory,
         salePriceMinor: toMinor(value.salePrice),
         purchasePriceMinor: toMinor(value.purchasePrice),
         salePriceIncludesTax: value.salePriceIncludesTax,
@@ -1113,61 +1130,84 @@ export function ItemDialog({
             {textField('gstRate')}
             {textField('cessRate')}
 
-            <form.Field
-              name="stockGroupId"
-              validators={{
-                onBlur: ({ value }) => itemFieldError('stockGroupId', value),
-                onChange: ({ value }) => itemFieldError('stockGroupId', value),
-                onSubmit: ({ value }) => itemFieldError('stockGroupId', value)
-              }}
-            >
-              {(field) => (
-                <Field id="item-stock-group" label="Stock group" help={STOCK_GROUP_HELP}>
-                  <Select
-                    value={field.state.value}
-                    onValueChange={(value) => {
-                      field.handleChange(value)
-                      field.setErrorMap({ onBlur: undefined })
-                      void field.validate('change')
-                    }}
-                  >
-                    <SelectTrigger
-                      id="item-stock-group"
-                      className="w-full"
-                      onBlur={() => {
-                        field.handleBlur()
-                        void field.validate('blur')
+            {tracksStock ? (
+              <form.Field
+                name="stockGroupId"
+                validators={{
+                  onBlur: ({ value }) => itemFieldError('stockGroupId', value),
+                  onChange: ({ value }) => itemFieldError('stockGroupId', value),
+                  onSubmit: ({ value }) => itemFieldError('stockGroupId', value)
+                }}
+              >
+                {(field) => (
+                  <Field id="item-stock-group" label="Stock group" help={STOCK_GROUP_HELP}>
+                    <Select
+                      value={field.state.value}
+                      onValueChange={(value) => {
+                        field.handleChange(value)
+                        field.setErrorMap({ onBlur: undefined })
+                        void field.validate('change')
                       }}
                     >
-                      <SelectValue placeholder="No group">{stockGroupLabel}</SelectValue>
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="0">No group</SelectItem>
-                      {stockGroupOptions.map((group) => (
-                        <SelectItem key={group.id} value={String(group.id)}>
-                          <span style={{ paddingLeft: group.depth * 12 }}>{group.name}</span>
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </Field>
-              )}
-            </form.Field>
+                      <SelectTrigger
+                        id="item-stock-group"
+                        className="w-full"
+                        onBlur={() => {
+                          field.handleBlur()
+                          void field.validate('blur')
+                        }}
+                      >
+                        <SelectValue placeholder="No group">{stockGroupLabel}</SelectValue>
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="0">No group</SelectItem>
+                        {stockGroupOptions.map((group) => (
+                          <SelectItem key={group.id} value={String(group.id)}>
+                            <span style={{ paddingLeft: group.depth * 12 }}>{group.name}</span>
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </Field>
+                )}
+              </form.Field>
+            ) : null}
 
             <form.Field name="isService">
               {(field) => (
                 <Field label="Item type" help={FIELD_HELP.item.service}>
-                  <label
-                    htmlFor="isService"
-                    className="flex items-center gap-1.5 pt-0.5 text-[0.9375rem]"
-                  >
-                    <Checkbox
-                      id="isService"
-                      checked={field.state.value}
-                      onCheckedChange={(checked) => field.handleChange(checked === true)}
-                    />
-                    Service item (no stock)
-                  </label>
+                  <div className="flex flex-wrap items-center gap-x-6 gap-y-2 pt-0.5 text-[0.9375rem]">
+                    <label htmlFor="isService" className="flex items-center gap-1.5">
+                      <Checkbox
+                        id="isService"
+                        checked={field.state.value}
+                        onCheckedChange={(checked) => {
+                          field.handleChange(checked === true)
+                          if (checked === true) {
+                            form.setFieldValue('tracksInventory', false)
+                          }
+                        }}
+                      />
+                      Service item (no stock)
+                    </label>
+                    {tracksStock ? (
+                      <form.Field name="tracksInventory">
+                        {(stockField) => (
+                          <label htmlFor="tracksInventory" className="flex items-center gap-1.5">
+                            <Checkbox
+                              id="tracksInventory"
+                              checked={stockField.state.value && !values.isService}
+                              disabled={values.isService}
+                              onCheckedChange={(checked) =>
+                                stockField.handleChange(checked === true)
+                              }
+                            />
+                            Track stock for this item
+                          </label>
+                        )}
+                      </form.Field>
+                    ) : null}
+                  </div>
                 </Field>
               )}
             </form.Field>
@@ -1176,9 +1216,18 @@ export function ItemDialog({
               {priceField('purchasePrice')}
               {priceField('salePrice')}
             </div>
-            {textField('openingQty')}
-            {textField('openingRate')}
-            {textField('reorderLevel')}
+            {tracksStock ? (
+              <>
+                {textField('openingQty')}
+                {textField('openingRate')}
+                {textField('reorderLevel')}
+              </>
+            ) : (
+              <p className="sm:col-span-3 border border-border bg-muted/40 px-3 py-2 text-[0.8125rem] leading-relaxed text-muted-foreground">
+                Stock is not maintained in these books. Items still carry quantity, price and GST
+                on bills.
+              </p>
+            )}
           </div>
 
           {save.isError ? (

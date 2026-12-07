@@ -610,6 +610,7 @@ pub struct Item {
     pub gst_rate_bps: i64,
     pub cess_rate_bps: i64,
     pub is_service: bool,
+    pub tracks_inventory: bool,
     pub sale_price_minor: i64,
     pub purchase_price_minor: i64,
     pub sale_price_includes_tax: bool,
@@ -635,6 +636,7 @@ impl Item {
             "gstRateBps": self.gst_rate_bps,
             "cessRateBps": self.cess_rate_bps,
             "isService": self.is_service,
+            "tracksInventory": self.tracks_inventory,
             "salePriceMinor": self.sale_price_minor,
             "purchasePriceMinor": self.purchase_price_minor,
             "salePriceIncludesTax": self.sale_price_includes_tax,
@@ -660,7 +662,8 @@ const ITEM_SELECT: &str = "SELECT i.id, i.name, i.sku, i.hsn_sac, i.uom_id, i.gs
          JOIN vouchers v ON v.id = m.voucher_id AND v.status = 'POSTED'
          WHERE m.item_id = i.id AND m.company_id = i.company_id
        ), 0) AS stock_qty,
-       i.cess_rate_bps, i.sale_price_includes_tax, i.purchase_price_includes_tax
+       i.cess_rate_bps, i.sale_price_includes_tax, i.purchase_price_includes_tax,
+       i.tracks_inventory
      FROM items i
      LEFT JOIN units u ON u.id = i.uom_id
      LEFT JOIN stock_groups sg ON sg.id = i.stock_group_id";
@@ -687,6 +690,7 @@ fn map_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<Item> {
         cess_rate_bps: row.get(17)?,
         sale_price_includes_tax: row.get::<_, i64>(18)? != 0,
         purchase_price_includes_tax: row.get::<_, i64>(19)? != 0,
+        tracks_inventory: row.get::<_, i64>(20)? != 0,
     })
 }
 
@@ -740,6 +744,7 @@ pub struct NewItem {
     pub gst_rate_bps: i64,
     pub cess_rate_bps: i64,
     pub is_service: bool,
+    pub tracks_inventory: bool,
     pub sale_price_minor: i64,
     pub purchase_price_minor: i64,
     pub sale_price_includes_tax: bool,
@@ -753,10 +758,10 @@ pub struct NewItem {
 pub fn insert_item(conn: &Connection, company_id: i64, input: &NewItem) -> AppResult<i64> {
     conn.execute(
         "INSERT INTO items (company_id, name, sku, hsn_sac, uom_id, stock_group_id,
-           gst_rate_bps, cess_rate_bps, is_service, sale_price_minor, purchase_price_minor,
-           sale_price_includes_tax, purchase_price_includes_tax, opening_qty_e4,
-           opening_rate_minor, reorder_level_e4, created_by)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+           gst_rate_bps, cess_rate_bps, is_service, tracks_inventory, sale_price_minor,
+           purchase_price_minor, sale_price_includes_tax, purchase_price_includes_tax,
+           opening_qty_e4, opening_rate_minor, reorder_level_e4, created_by)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
         params![
             company_id,
             input.name,
@@ -767,6 +772,7 @@ pub fn insert_item(conn: &Connection, company_id: i64, input: &NewItem) -> AppRe
             input.gst_rate_bps,
             input.cess_rate_bps,
             i64::from(input.is_service),
+            i64::from(input.tracks_inventory),
             input.sale_price_minor,
             input.purchase_price_minor,
             i64::from(input.sale_price_includes_tax),
@@ -791,6 +797,7 @@ pub struct ItemPatch {
     pub gst_rate_bps: Option<i64>,
     pub cess_rate_bps: Option<i64>,
     pub is_service: Option<bool>,
+    pub tracks_inventory: Option<bool>,
     pub sale_price_minor: Option<i64>,
     pub purchase_price_minor: Option<i64>,
     pub sale_price_includes_tax: Option<bool>,
@@ -855,6 +862,16 @@ pub fn update_item(
     if let Some(is_service) = patch.is_service {
         sets.push("is_service = ?");
         values.push(i64::from(is_service).into());
+        if is_service {
+            // A service never holds stock, whatever the request asked for.
+            sets.push("tracks_inventory = 0");
+        }
+    }
+    if patch.is_service != Some(true) {
+        if let Some(tracks_inventory) = patch.tracks_inventory {
+            sets.push("tracks_inventory = ?");
+            values.push(i64::from(tracks_inventory).into());
+        }
     }
     if let Some(sale_price_minor) = patch.sale_price_minor {
         sets.push("sale_price_minor = ?");

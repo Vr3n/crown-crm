@@ -25,10 +25,10 @@
 
 
 mod invoice;
-mod posting;
+pub(crate) mod posting;
 pub(crate) mod repo;
 mod settlement;
-mod stock;
+pub(crate) mod stock;
 
 use std::collections::HashMap;
 use std::time::Instant;
@@ -872,10 +872,15 @@ fn post_in_tx(
     if input.voucher_type != "OPENING" {
         assert_current_fy(&company, &input.date)?;
     }
-    // Company-wide policy chosen at setup. NONE means "bills only": the line
-    // still carries the item, quantity and GST, but it never moves stock or
-    // posts COGS. Goods purchases therefore debit Purchases, not Inventory.
-    let tracks_inventory = company.inventory_mode == "TRACKED";
+    // A bill keeps the stock policy it was posted under. A new bill takes the
+    // company's current mode; an edit reuses the stored snapshot so a later
+    // toggle cannot reinterpret the original document.
+    let voucher_inventory_mode = match existing {
+        Some(existing) => repo::voucher_inventory_mode(conn, company_id, existing.id)?
+            .unwrap_or_else(|| company.inventory_mode.clone()),
+        None => company.inventory_mode.clone(),
+    };
+    let company_tracks_inventory = voucher_inventory_mode == "TRACKED";
 
     let keys = repo::system_keys(conn, company_id)?;
     for key in REQUIRED_ACCOUNTS {
@@ -1021,6 +1026,36 @@ fn post_in_tx(
         items.push(item);
     }
 
+    // The stock effect of each line is decided once. On an edit, the original
+    // line snapshot wins so a later item-flag change cannot rewrite history.
+    let old_line_flags = match existing {
+        Some(existing) => repo::line_track_flags(conn, company_id, existing.id)?,
+        None => Vec::new(),
+    };
+    let line_tracks: Vec<bool> = input
+        .lines
+        .iter()
+        .enumerate()
+        .map(|(index, line)| {
+            if !company_tracks_inventory {
+                return false;
+            }
+            if let Some(item_id) = line.item_id {
+                if let Some((_, flag)) = old_line_flags
+                    .iter()
+                    .find(|(old_item, _)| *old_item == Some(item_id))
+                {
+                    return *flag;
+                }
+            }
+            items
+                .get(index)
+                .and_then(|item| item.as_ref())
+                .map(|item| item.tracks_inventory && !item.is_service)
+                .unwrap_or(false)
+        })
+        .collect();
+
     // Cess only posts when the chart of accounts carries the matching account;
     // the seeded chart is GST-only, so this matches the TypeScript behaviour.
     let cess_enabled = match input.voucher_type.as_str() {
@@ -1090,7 +1125,7 @@ fn post_in_tx(
                 service_taxable = service_taxable.saturating_add(tax.taxable_minor);
                 continue;
             };
-            if !tracks_inventory || item.is_service {
+            if !line_tracks.get(index).copied().unwrap_or(false) {
                 service_taxable = service_taxable.saturating_add(tax.taxable_minor);
                 continue;
             }
@@ -1436,6 +1471,7 @@ fn post_in_tx(
                 unit_cost_minor: None,
                 godown_id: line.godown_id.or(default_godown),
                 sort_order: index as i64,
+                tracks_inventory: line_tracks.get(index).copied().unwrap_or(false),
             }
         })
         .collect();
@@ -1482,6 +1518,7 @@ fn post_in_tx(
         filing_period_id,
         reference_voucher_id: input.reference_voucher_id,
         reference_kind,
+        inventory_mode: voucher_inventory_mode.clone(),
         idempotency_key: Some(input.request_id.clone()),
         created_by: Some(user_id),
     };
@@ -1739,6 +1776,7 @@ fn opening_in_tx(
         filing_period_id: None,
         reference_voucher_id: None,
         reference_kind: None,
+        inventory_mode: if tracks_inventory { "TRACKED".to_string() } else { "NONE".to_string() },
         idempotency_key: None,
         created_by: Some(user_id),
     };
