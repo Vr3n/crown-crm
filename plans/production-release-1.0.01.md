@@ -1,6 +1,18 @@
 # Production release 1.0.01 gate
 
-Status: active. Release target: 2026-12-04.
+Status: released 2026-12-07. Release target: 2026-12-04.
+
+## Released artifact
+
+| Item | Value |
+|---|---|
+| Release | [1.0.01](https://github.com/Vr3n/crown-crm/releases/tag/v1.0.01) (Latest, not a prerelease) |
+| Tag | `v1.0.01` on `89af214` |
+| Installer | `Crown-Books-1.0.1-setup.exe` (signed NSIS, 7,083,876 bytes) |
+| Updater manifest | `updater/latest.json`, version `1.0.1`, pointing at the `v1.0.01` asset |
+| Path | Manual release, because semantic-release cannot emit `1.0.01` and its config marks every release as a prerelease |
+
+The release was cut from master after a `[skip ci]` push, so semantic-release did not bump to a different semver. The installer was built locally with the recorded updater key, the full UI smoke passed on that binary, and the production-copy migration v5 → v9 preserved every row.
 
 ## Goal
 
@@ -61,8 +73,8 @@ The GST change deck is at `docs/presentations/07-gst-2026-integration.html`, 21 
 3. **Done for the binary.** `npm run build:web` and `cargo build --release` produce a 1.0.1 binary, and `scripts/smoke-ui.mjs` passes every screen and flow on it. The NSIS bundle and updater signature are the CI step and need the signing key.
 4. **Done.** The release binary migrated the production copy from migration 5 to 6: 19 groups, 23 accounts, 4 vouchers and 18 ledger lines preserved, with the new `is_active` and `updated_at` columns.
 5. **Done.** The Tally adapter reads all 105 workbooks. The 2025-26 workbook imports 140 invoices, 320 lines, 60 parties and 260 items, all at 18%, with 0 plan errors and the printed totals within a rupee.
-6. Open. Decide semantic-release or the manual `v1.0.01` release, and confirm the release title and asset label.
-7. Owner approval before the push.
+6. **Done.** Manual `v1.0.01` release chosen. The tag, release title and release asset label carry `1.0.01`; the installer, manifests and in-app version stay on semver `1.0.1`.
+7. **Done.** Owner approved the push and release on 2026-12-07.
 
 ## Follow-ups, not in this release
 
