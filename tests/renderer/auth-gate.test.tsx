@@ -131,6 +131,7 @@ describe('AuthGate setup form', () => {
     await user.type(screen.getByLabelText(/Owner Full Name/), 'John Ant Doe')
     await user.type(screen.getByLabelText(/Owner email/), 'owner@acme.in')
     await user.type(screen.getByLabelText(/^Password/), 'correct-horse')
+    await user.click(screen.getByRole('radio', { name: /Track stock/ }))
     await user.click(screen.getByRole('button', { name: 'Create company and sign in' }))
 
     await waitFor(() => expect(setup).toHaveBeenCalledTimes(1))
@@ -142,9 +143,41 @@ describe('AuthGate setup form', () => {
       stateCode: '27',
       gstin: undefined,
       phone: undefined,
-      booksBeginDate: expect.any(String)
+      booksBeginDate: expect.any(String),
+      inventoryMode: 'TRACKED'
     })
     await waitFor(() => expect(onAuthenticated).toHaveBeenCalledWith(SESSION))
+  })
+
+  it('asks how the books should handle stock and requires an answer', async () => {
+    const user = userEvent.setup()
+    renderGate('SETUP_REQUIRED')
+
+    expect(screen.getByRole('radiogroup', { name: 'Inventory' })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: /Track stock/ })).not.toBeChecked()
+    expect(screen.getByRole('radio', { name: /Bills only/ })).not.toBeChecked()
+
+    await user.click(screen.getByRole('button', { name: 'Create company and sign in' }))
+
+    expect(
+      await screen.findByText('Choose whether Crown Books should track stock')
+    ).toBeInTheDocument()
+  })
+
+  it('sends bills-only when the owner chooses not to track stock', async () => {
+    const { setup } = installApi()
+    renderGate('SETUP_REQUIRED')
+    const user = userEvent.setup()
+
+    await user.type(screen.getByLabelText(/Business name/), 'Acme Distributors')
+    await user.type(screen.getByLabelText(/Owner Full Name/), 'John Ant Doe')
+    await user.type(screen.getByLabelText(/Owner email/), 'owner@acme.in')
+    await user.type(screen.getByLabelText(/^Password/), 'correct-horse')
+    await user.click(screen.getByRole('radio', { name: /Bills only/ }))
+    await user.click(screen.getByRole('button', { name: 'Create company and sign in' }))
+
+    await waitFor(() => expect(setup).toHaveBeenCalledTimes(1))
+    expect(setup).toHaveBeenCalledWith(expect.objectContaining({ inventoryMode: 'NONE' }))
   })
 })
 

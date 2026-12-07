@@ -5,6 +5,7 @@ import { cn } from '@/lib/utils'
 import { Field } from '@/components/ui/field'
 import { focusFirstError, FormTextField, type FormFieldApi } from '@/components/ui/form-field'
 import { FIELD_HELP } from '@/lib/form-help'
+import type { InventoryMode } from '@shared/contracts/identity'
 import {
   companyNameError,
   emailError,
@@ -42,6 +43,19 @@ const STATES: { code: string; name: string }[] = [
   { code: '05', name: 'Uttarakhand' },
   { code: '34', name: 'Puducherry' },
   { code: '38', name: 'Ladakh' }
+]
+
+const INVENTORY_OPTIONS: { value: InventoryMode; label: string; hint: string }[] = [
+  {
+    value: 'TRACKED',
+    label: 'Track stock',
+    hint: 'Purchases add to inventory. Each sale records cost of goods sold.'
+  },
+  {
+    value: 'NONE',
+    label: 'Bills only',
+    hint: 'No stock counts or cost of goods sold. Purchases go to the Purchases account.'
+  }
 ]
 
 const GSTIN_ERROR = 'GSTIN must be 15 characters'
@@ -91,7 +105,8 @@ export function AuthGate({
       password: '',
       stateCode: '27',
       gstin: '',
-      booksBegin: today()
+      booksBegin: today(),
+      inventoryMode: '' as InventoryMode | ''
     },
     canSubmitWhenInvalid: true,
     onSubmitInvalid: ({ formApi }) => {
@@ -110,7 +125,8 @@ export function AuthGate({
           stateCode: value.stateCode,
           gstin: value.gstin.trim() || undefined,
           phone: value.phone.trim() || undefined,
-          booksBeginDate: value.booksBegin
+          booksBeginDate: value.booksBegin,
+          inventoryMode: value.inventoryMode as InventoryMode
         })
         if (session) onAuthenticated(session)
       } catch (err) {
@@ -372,6 +388,63 @@ export function AuthGate({
                       type="date"
                       hint="The first day Crown Books records transactions. Opening balances are as at the day before."
                     />
+                  )}
+                </setupForm.Field>
+
+                <setupForm.Field
+                  name="inventoryMode"
+                  validators={{
+                    onSubmit: ({ value }) =>
+                      value ? undefined : 'Choose whether Crown Books should track stock'
+                  }}
+                >
+                  {(field) => (
+                    <Field
+                      label="Inventory"
+                      required
+                      errors={field.state.meta.errors}
+                      hint="You can change this later. Turning stock on then needs an opening count."
+                    >
+                      <div
+                        id="inventoryMode"
+                        role="radiogroup"
+                        aria-label="Inventory"
+                        aria-invalid={field.state.meta.errors.length > 0}
+                        tabIndex={-1}
+                        className="grid gap-2 outline-none"
+                      >
+                        {INVENTORY_OPTIONS.map((option) => {
+                          const checked = field.state.value === option.value
+                          return (
+                            <label
+                              key={option.value}
+                              className={cn(
+                                'flex cursor-pointer items-start gap-2.5 rounded-md border px-3 py-2.5 transition-colors',
+                                checked
+                                  ? 'border-ink bg-muted/40'
+                                  : 'border-input hover:border-muted-foreground/40'
+                              )}
+                            >
+                              <input
+                                type="radio"
+                                name="inventoryMode"
+                                value={option.value}
+                                checked={checked}
+                                onChange={() => field.handleChange(option.value)}
+                                onBlur={field.handleBlur}
+                                className="mt-0.5 size-3.5 shrink-0 accent-ink"
+                              />
+                              <span className="min-w-0">
+                                <span className="block text-sm font-medium">{option.label}</span>
+                                <span className="mt-0.5 block text-xs leading-relaxed text-muted-foreground">
+                                  {option.hint}
+                                </span>
+                              </span>
+                            </label>
+                          )
+                        })}
+                      </div>
+                    </Field>
                   )}
                 </setupForm.Field>
               </>

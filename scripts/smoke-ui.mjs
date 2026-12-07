@@ -331,6 +331,22 @@ try {
     ownerField.placeholder === 'John Ant Doe',
     String(ownerField.placeholder)
   )
+  const inventoryQuestion = await evaluate(`(() => {
+    const group = document.getElementById('inventoryMode')
+    const radios = [...document.querySelectorAll('input[name="inventoryMode"]')]
+    return {
+      group: Boolean(group),
+      options: radios.map((radio) => radio.value),
+      checked: radios.filter((radio) => radio.checked).length
+    }
+  })()`)
+  check(
+    'the setup asks whether to track stock',
+    inventoryQuestion.group &&
+      inventoryQuestion.options.join(',') === 'TRACKED,NONE' &&
+      inventoryQuestion.checked === 0,
+    JSON.stringify(inventoryQuestion)
+  )
 
   check('the setup form submits empty', (await clickButton('Create company and sign in')) === 'clicked')
   text = await waitForText(['Company name is required', 'Owner full name is required'])
@@ -340,7 +356,8 @@ try {
       'Company name is required',
       'Owner full name is required',
       'Owner email is required',
-      'Create a password'
+      'Create a password',
+      'Choose whether Crown Books should track stock'
     ].every((message) => text.includes(message)),
     text.replace(/\s+/g, ' ').slice(0, 260)
   )

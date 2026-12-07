@@ -207,6 +207,14 @@ function CompanySummary({ profile }: { profile: CompanyProfile }): React.JSX.Ele
                 {profile.booksBeginDate ? formatCompanyDate(profile.booksBeginDate) : '—'}
               </dd>
             </div>
+            <div>
+              <dt className="text-[0.6875rem] font-semibold uppercase tracking-[0.1em] text-muted-foreground">
+                Inventory
+              </dt>
+              <dd className="mt-0.5">
+                {profile.inventoryMode === 'TRACKED' ? 'Tracked' : 'Bills only'}
+              </dd>
+            </div>
           </dl>
         </div>
       </div>

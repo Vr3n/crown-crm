@@ -19,6 +19,7 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
     (5, "supplier_bill_numbers", include_str!("../../migrations/0005_supplier_bill_numbers.sql")),
     (6, "hierarchy", include_str!("../../migrations/0006_hierarchy.sql")),
     (7, "filing_periods", include_str!("../../migrations/0007_filing_periods.sql")),
+    (8, "inventory_mode", include_str!("../../migrations/0008_inventory_mode.sql")),
 ];
 
 /// Opens the database with the same pragmas Electron used.

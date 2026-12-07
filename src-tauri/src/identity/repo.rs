@@ -27,6 +27,7 @@ pub struct Company {
     pub costing_method: String,
     pub round_off_mode: String,
     pub allow_negative_stock: bool,
+    pub inventory_mode: String,
     pub status: String,
     pub numbering_setup_at: Option<String>,
     pub onboarding_completed_at: Option<String>,
@@ -55,6 +56,7 @@ impl Company {
             "costingMethod": self.costing_method,
             "roundOffMode": self.round_off_mode,
             "allowNegativeStock": self.allow_negative_stock,
+            "inventoryMode": self.inventory_mode,
             "status": self.status,
             "numberingSetupAt": self.numbering_setup_at,
             "onboardingCompletedAt": self.onboarding_completed_at
@@ -65,7 +67,7 @@ impl Company {
 const COMPANY_COLUMNS: &str = "id, slug, name, legal_name, gstin, pan, state_code, address, city, pincode,
     phone, email, currency, fy_start_month, books_begin_date, logo, invoice_terms,
     costing_method, round_off_mode, allow_negative_stock, status, numbering_setup_at,
-    onboarding_completed_at";
+    onboarding_completed_at, inventory_mode";
 
 pub fn map_company(row: &rusqlite::Row<'_>) -> rusqlite::Result<Company> {
     Ok(Company {
@@ -92,6 +94,7 @@ pub fn map_company(row: &rusqlite::Row<'_>) -> rusqlite::Result<Company> {
         status: row.get(20)?,
         numbering_setup_at: row.get(21)?,
         onboarding_completed_at: row.get(22)?,
+        inventory_mode: row.get(23)?,
     })
 }
 
@@ -104,12 +107,13 @@ pub struct NewCompany {
     pub email: Option<String>,
     pub currency: String,
     pub books_begin_date: String,
+    pub inventory_mode: String,
 }
 
 pub fn create_company(conn: &Connection, input: &NewCompany) -> AppResult<Company> {
     conn.execute(
-        "INSERT INTO companies (slug, name, gstin, state_code, phone, email, currency, books_begin_date, invoice_terms)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, NULL)",
+        "INSERT INTO companies (slug, name, gstin, state_code, phone, email, currency, books_begin_date, invoice_terms, inventory_mode)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, NULL, ?9)",
         params![
             input.slug,
             input.name,
@@ -118,7 +122,8 @@ pub fn create_company(conn: &Connection, input: &NewCompany) -> AppResult<Compan
             input.phone,
             input.email,
             input.currency,
-            input.books_begin_date
+            input.books_begin_date,
+            input.inventory_mode
         ],
     )?;
     let id = conn.last_insert_rowid();

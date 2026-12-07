@@ -872,6 +872,10 @@ fn post_in_tx(
     if input.voucher_type != "OPENING" {
         assert_current_fy(&company, &input.date)?;
     }
+    // Company-wide policy chosen at setup. NONE means "bills only": the line
+    // still carries the item, quantity and GST, but it never moves stock or
+    // posts COGS. Goods purchases therefore debit Purchases, not Inventory.
+    let tracks_inventory = company.inventory_mode == "TRACKED";
 
     let keys = repo::system_keys(conn, company_id)?;
     for key in REQUIRED_ACCOUNTS {
@@ -1086,7 +1090,7 @@ fn post_in_tx(
                 service_taxable = service_taxable.saturating_add(tax.taxable_minor);
                 continue;
             };
-            if item.is_service {
+            if !tracks_inventory || item.is_service {
                 service_taxable = service_taxable.saturating_add(tax.taxable_minor);
                 continue;
             }
@@ -1589,20 +1593,25 @@ fn opening_in_tx(
     };
     let inventory_account = keys.get("INVENTORY").copied();
     let default_godown = repo::default_godown(conn, company_id)?;
+    let tracks_inventory = crate::identity::repo::find_company(conn, company_id)?
+        .map(|company| company.inventory_mode == "TRACKED")
+        .unwrap_or(true);
 
     let mut stock_movements: Vec<StockMovement> = Vec::new();
     let mut inventory_value = 0i64;
-    for item in repo::opening_items(conn, company_id)? {
-        inventory_value =
-            inventory_value.saturating_add(stock::movement_value(item.qty_e4, item.rate_minor)?);
-        stock_movements.push(StockMovement {
-            item_id: item.id,
-            godown_id: default_godown,
-            qty_in_e4: item.qty_e4,
-            qty_out_e4: 0,
-            unit_cost_minor: item.rate_minor,
-            movement_type: "OPENING".to_string(),
-        });
+    if tracks_inventory {
+        for item in repo::opening_items(conn, company_id)? {
+            inventory_value =
+                inventory_value.saturating_add(stock::movement_value(item.qty_e4, item.rate_minor)?);
+            stock_movements.push(StockMovement {
+                item_id: item.id,
+                godown_id: default_godown,
+                qty_in_e4: item.qty_e4,
+                qty_out_e4: 0,
+                unit_cost_minor: item.rate_minor,
+                movement_type: "OPENING".to_string(),
+            });
+        }
     }
 
     let mut ledger: Vec<LedgerDraft> = Vec::new();

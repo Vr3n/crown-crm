@@ -189,6 +189,13 @@ pub fn setup_company(conn: &mut Connection, input: &Value) -> AppResult<Session>
     if !is_date_iso(&books_begin_date) {
         return Err(AppError::validation("Books begin date must be YYYY-MM-DD"));
     }
+    let inventory_mode = opt_str(input, "inventoryMode")
+        .map(|value| value.trim().to_uppercase())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "TRACKED".to_string());
+    if !matches!(inventory_mode.as_str(), "TRACKED" | "NONE") {
+        return Err(AppError::validation("Inventory mode must be TRACKED or NONE"));
+    }
     let slug = opt_str(input, "slug")
         .map(|s| s.trim().to_lowercase())
         .filter(|s| !s.is_empty())
@@ -215,6 +222,7 @@ pub fn setup_company(conn: &mut Connection, input: &Value) -> AppResult<Session>
                 email: Some(owner_email.clone()),
                 currency: opt_str(input, "currency").unwrap_or_else(|| "INR".to_string()),
                 books_begin_date: books_begin_date.clone(),
+                inventory_mode,
             },
         )?;
 

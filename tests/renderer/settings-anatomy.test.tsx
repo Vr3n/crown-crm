@@ -34,6 +34,7 @@ const PROFILE: CompanyProfile = {
   costingMethod: 'WEIGHTED_AVERAGE',
   roundOffMode: 'INVOICE',
   allowNegativeStock: false,
+  inventoryMode: 'TRACKED',
   status: 'ACTIVE',
   numberingSetupAt: '2026-11-01 10:30:00',
   onboardingCompletedAt: null

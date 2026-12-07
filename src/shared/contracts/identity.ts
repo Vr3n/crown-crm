@@ -35,6 +35,10 @@ export const sessionContextSchema = z.object({
 
 export type AuthStatus = 'SETUP_REQUIRED' | 'LOGIN_REQUIRED' | 'AUTHENTICATED'
 
+/** Company-wide stock policy. `NONE` keeps bills without stock movements or COGS. */
+export const inventoryModeSchema = z.enum(['TRACKED', 'NONE'])
+export type InventoryMode = z.infer<typeof inventoryModeSchema>
+
 /** Indian state codes are two digits, 01 to 38 (plus 97 for other territory). */
 export const stateCodeSchema = z.string().regex(/^\d{2}$/, 'State code must be two digits')
 
@@ -48,7 +52,8 @@ export const setupCompanyInputSchema = z.object({
   stateCode: stateCodeSchema.default('27'),
   gstin: z.string().max(15).optional(),
   phone: z.string().max(24).optional(),
-  booksBeginDate: z.string().max(10).optional()
+  booksBeginDate: z.string().max(10).optional(),
+  inventoryMode: inventoryModeSchema.default('TRACKED')
 })
 export type SetupCompanyInput = z.infer<typeof setupCompanyInputSchema>
 
@@ -161,6 +166,7 @@ export interface CompanyProfile {
   costingMethod: string
   roundOffMode: string
   allowNegativeStock: boolean
+  inventoryMode: InventoryMode
   status: string
   numberingSetupAt: string | null
   onboardingCompletedAt: string | null

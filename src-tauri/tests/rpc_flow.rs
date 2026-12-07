@@ -108,6 +108,7 @@ fn full_rpc_flow() {
     assert_eq!(company["id"].as_i64(), Some(company_id));
     assert_eq!(company["fyStartMonth"].as_i64(), Some(4));
     assert_eq!(company["currency"], json!("INR"));
+    assert_eq!(company["inventoryMode"], json!("TRACKED"));
 
     // A second setup must be refused.
     assert_eq!(
@@ -1661,4 +1662,145 @@ fn persisted_login_is_restored_after_restart() {
     assert_eq!(session.role_name, "Owner");
 
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn inventory_none_posts_bills_without_stock_or_cogs() {
+    let mut app = Harness::new("inventory-none");
+
+    let session = app.call(
+        "identity:setup",
+        json!({
+            "name": "Bills Only Traders",
+            "ownerFullName": "Owner",
+            "ownerEmail": "owner@bills-only.test",
+            "ownerPassword": "correct-horse",
+            "stateCode": "27",
+            "booksBeginDate": "2026-04-01",
+            "inventoryMode": "NONE"
+        }),
+    );
+    assert_eq!(session["companyName"], json!("Bills Only Traders"));
+
+    let company = app.call("identity:company", Value::Null);
+    assert_eq!(company["inventoryMode"], json!("NONE"), "{company}");
+
+    let units = app.call("units:list", json!({}));
+    let nos_id = units
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|unit| unit["symbol"] == json!("nos"))
+        .and_then(|unit| unit["id"].as_i64())
+        .expect("Nos unit");
+
+    let party = app.call(
+        "parties:create",
+        json!({
+            "name": "Bills Only Buyer",
+            "stateCode": "27",
+            "isCustomer": true,
+            "isSupplier": true,
+            "creditDays": 0
+        }),
+    );
+    let party_id = party["id"].as_i64().expect("party id");
+
+    let item = app.call(
+        "items:create",
+        json!({
+            "name": "Bills Only Item",
+            "hsnSac": "1006",
+            "uomId": nos_id,
+            "gstRateBps": 1800,
+            "isService": false,
+            "salePriceMinor": 20_000,
+            "purchasePriceMinor": 8_000,
+            "salePriceIncludesTax": true,
+            "purchasePriceIncludesTax": false
+        }),
+    );
+    let item_id = item["id"].as_i64().expect("item id");
+
+    let line = json!({
+        "itemId": item_id,
+        "description": "Bills Only Item",
+        "qtyE4": 10_000,
+        "rateMinor": 175_000,
+        "rateIncludesTax": false,
+        "discountBps": 0,
+        "gstRateBps": 1800
+    });
+
+    let purchase = app.call(
+        "vouchers:post",
+        json!({
+            "requestId": "inventory-none-purchase-0001",
+            "type": "PURCHASE",
+            "date": "2026-04-11",
+            "partyId": party_id,
+            "placeOfSupplyStateCode": "27",
+            "supplierBillMissing": true,
+            "lines": [line]
+        }),
+    );
+    let purchase_id = purchase["id"].as_i64().expect("purchase id");
+
+    // A goods purchase in NONE writes no stock and debits Purchases, not Inventory.
+    let (stock_rows, inventory_debit, purchases_debit): (i64, i64, i64) = app
+        .inner
+        .conn
+        .query_row(
+            "SELECT
+               (SELECT COUNT(*) FROM stock_movements WHERE voucher_id = ?1),
+               COALESCE((SELECT SUM(l.debit_minor) FROM ledger_lines l
+                         JOIN accounts a ON a.id = l.account_id
+                         WHERE l.voucher_id = ?1 AND a.system_key = 'INVENTORY'), 0),
+               COALESCE((SELECT SUM(l.debit_minor) FROM ledger_lines l
+                         JOIN accounts a ON a.id = l.account_id
+                         WHERE l.voucher_id = ?1 AND a.system_key = 'PURCHASES'), 0)",
+            rusqlite::params![purchase_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .expect("purchase ledger");
+    assert_eq!(stock_rows, 0, "no stock movement in NONE");
+    assert_eq!(inventory_debit, 0, "inventory untouched in NONE");
+    assert_eq!(purchases_debit, 175_000, "goods purchase debits Purchases");
+
+    let sale = app.call(
+        "vouchers:post",
+        json!({
+            "requestId": "inventory-none-sale-0001",
+            "type": "SALES",
+            "date": "2026-04-12",
+            "partyId": party_id,
+            "placeOfSupplyStateCode": "27",
+            "lines": [{
+                "itemId": item_id,
+                "description": "Bills Only Item",
+                "qtyE4": 10_000,
+                "rateMinor": 200_000,
+                "rateIncludesTax": false,
+                "discountBps": 0,
+                "gstRateBps": 1800
+            }]
+        }),
+    );
+    let sale_id = sale["id"].as_i64().expect("sale id");
+
+    let (sale_stock_rows, cogs_debit): (i64, i64) = app
+        .inner
+        .conn
+        .query_row(
+            "SELECT
+               (SELECT COUNT(*) FROM stock_movements WHERE voucher_id = ?1),
+               COALESCE((SELECT SUM(l.debit_minor) FROM ledger_lines l
+                         JOIN accounts a ON a.id = l.account_id
+                         WHERE l.voucher_id = ?1 AND a.system_key = 'COGS'), 0)",
+            rusqlite::params![sale_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .expect("sale ledger");
+    assert_eq!(sale_stock_rows, 0, "a sale in NONE moves no stock");
+    assert_eq!(cogs_debit, 0, "a sale in NONE posts no COGS");
 }
