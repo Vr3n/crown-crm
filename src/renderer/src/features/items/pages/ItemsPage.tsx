@@ -1062,7 +1062,7 @@ export function ItemDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[92vh] sm:max-w-[920px]">
+      <DialogContent className="max-h-[92vh] sm:w-[920px] sm:max-w-[920px]">
         <DialogHeader>
           <DialogTitle>{editing ? 'Edit item' : 'New item'}</DialogTitle>
           <DialogDescription>
